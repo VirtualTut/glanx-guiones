@@ -2,7 +2,7 @@
    Todo se guarda en este navegador (localStorage + IndexedDB para imágenes).
    Sin servidor, sin dependencias. */
 'use strict';
-const APP_V = '202611091700';
+const APP_V = '202611291727';
 
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -176,8 +176,10 @@ function getScenes() {
     cur.blocks.push(b); cur.lines += blockLines(b);
     if (b.t === 'character') { const n = cleanChar(b.x); if (n) cur.chars.add(n); }
   }
+  let shotBase = 0; // los planos se numeran seguidos en todo el guion: 1, 2, 3…
   out.forEach((s, i) => {
     s.num = i + 1; Object.assign(s, parseHeading(s.heading));
+    s.base = shotBase; shotBase += P.scenes[s.id]?.shots?.length || 0;
     s.eighths = Math.max(1, Math.round(s.lines / LINES_PER_PAGE * 8)); s.chars = [...s.chars];
   });
   return out;
@@ -684,7 +686,7 @@ function renderHome() {
       <div><b>Guion</b><span>Formato automático, Enter y Tab como en Final Draft</span></div>
       <div><b>Desglose</b><span>Reparto, utilería, vestuario… seleccionando texto</span></div>
       <div><b>Planos</b><span>Tamaño, lente, movimiento y referencia</span></div>
-      <div><b>Plan de rodaje</b><span>Tiras por escena, arrastra a cada día</span></div>
+      <div><b>Plan de rodaje</b><span>Por planos o por escenas, arrastra a cada día</span></div>
       <div><b>Presupuesto</b><span>Previsto contra real por departamento</span></div>
       <div><b>Moodboard</b><span>Referencias de Flow, Higgsfield o Pinterest</span></div>
     </div>
@@ -853,7 +855,7 @@ async function backupJSON() {
 
 /* ================= Exportar (todo o por secciones) ================= */
 const EXP = [['guion', 'Guion (con portada)'], ['desglose', 'Desglose'], ['planos', 'Lista de planos'], ['rodaje', 'Plan de rodaje'], ['presupuesto', 'Presupuesto'], ['moodboard', 'Moodboard']];
-const mbBoards = () => { const ids = new Set(getScenes().map(s => s.id)); ids.add('general'); return Object.entries(P.canvas || {}).filter(([sid, cv]) => ids.has(sid) && cv.items?.some(i => i.type !== 'slot')); };
+const mbBoards = () => { const names = mbNames(); return Object.entries(P.canvas || {}).filter(([sid, cv]) => names.has(sid) && cv.items?.some(i => i.type !== 'slot' && i.type !== 'conn')); };
 function expInfo(k) {
   const sc = getScenes();
   if (k === 'guion') return `≈ ${totalPages()} pág.`;
@@ -871,12 +873,13 @@ function exportDialog() {
     <div class="chk-list">${EXP.map(([k, l]) => `<label class="chk"><input type="checkbox" data-s="${k}" ${UI.exp.has(k) ? 'checked' : ''}><span>${l}</span><span class="muted">${expInfo(k)}</span></label>`).join('')}</div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" data-json checked><span>Respaldo .json dentro del .zip</span><span class="muted">para volver a abrirlo aquí</span></label>
     <p class="muted" style="font-size:12px;margin:10px 0 0"><b>PDF:</b> un solo documento con lo marcado (en la ventana de imprimir, elige «Guardar como PDF»).<br><b>Archivos .zip:</b> guion en Fountain y Final Draft, tablas .csv que abre Excel, imágenes de los planos, moodboards en PNG y el respaldo.</p>
-    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn" data-zip>Archivos (.zip)</button><button class="btn pri" data-pdf>PDF</button></div></div>`;
+    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn" data-xlsx title="Una fila por plano, con casillas para video, audio y notas">Excel de rodaje</button><button class="btn" data-zip>Archivos (.zip)</button><button class="btn pri" data-pdf>PDF</button></div></div>`;
   d.hidden = false;
   const secs = () => EXP.map(e => e[0]).filter(k => $(`[data-s="${k}"]`, d).checked);
   d.onclick = e => {
     if (e.target === d || e.target.closest('[data-x]')) { d.hidden = true; return; }
     if (e.target.closest('[data-all]') || e.target.closest('[data-none]')) { const on = !!e.target.closest('[data-all]'); $$('[data-s]', d).forEach(x => x.checked = on); return; }
+    if (e.target.closest('[data-xlsx]')) { d.hidden = true; exportShootXlsx(); return; }
     const pdf = e.target.closest('[data-pdf]'), zip = e.target.closest('[data-zip]'); if (!pdf && !zip) return;
     const S = secs(); if (!S.length) return toast('Marca al menos una sección');
     UI.exp = new Set(S); d.hidden = true;
@@ -899,14 +902,23 @@ function prPlanos(scenes) {
   return out || '<p>Aún no hay planos.</p>';
 }
 function prRodaje(scenes) {
-  const byId = Object.fromEntries(scenes.map(s => [s.id, s]));
-  const table = ids => `<table class="pr-table"><thead><tr><th>Esc.</th><th>I/E</th><th>Locación</th><th>Momento</th><th>Pág.</th><th>Personajes</th><th>Planos</th></tr></thead><tbody>
+  const L = planDays(scenes), byId = L.byId, byShot = L.mode === 'shots';
+  const shotLine = (s, sh, i) => `<div><b>${shotCode(s, i)}</b> ${esc([sh.size, sh.desc].filter(Boolean).join(' — '))}</div>`;
+  const sceneTable = ids => `<table class="pr-table"><thead><tr><th>Esc.</th><th>I/E</th><th>Locación</th><th>Momento</th><th>Pág.</th><th>Personajes</th><th>Planos</th></tr></thead><tbody>
     ${ids.map(id => byId[id]).filter(Boolean).map(s => `<tr><td class="pr-strip ${stripClass(s)}"><b>${s.num}</b></td><td>${s.ie || '—'}</td><td>${esc(s.loc)}</td><td>${esc(s.time) || '—'}</td><td>${fmtE(s.eighths)}</td><td>${esc(s.chars.join(', '))}</td>
-      <td>${meta(s.id).shots.map((sh, i) => `<div><b>${shotCode(s, i)}</b> ${esc([sh.size, sh.desc].filter(Boolean).join(' — '))}</div>`).join('')}</td></tr>`).join('')}</tbody></table>`;
-  const assigned = new Set(P.days.flatMap(d => d.scenes)); const pool = scenes.filter(s => !assigned.has(s.id)).map(s => s.id);
-  const pg = ids => fmtE(ids.reduce((a, id) => a + (byId[id]?.eighths || 0), 0));
-  return P.days.map((d, i) => `<div class="pr-block"><h3>Día ${i + 1}${d.date ? ' · ' + new Date(d.date + 'T12:00').toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' }) : ''}${d.note ? ' · ' + esc(d.note) : ''} <small>${d.scenes.length} esc. · ${pg(d.scenes)} pág.</small></h3>${d.scenes.length ? table(d.scenes) : '<p>Sin escenas.</p>'}</div>`).join('')
-    + (pool.length ? `<div class="pr-block"><h3>Sin asignar <small>${pool.length} esc.</small></h3>${table(pool)}</div>` : '') || '<p>Aún no hay plan de rodaje.</p>';
+      <td>${meta(s.id).shots.map((sh, i) => shotLine(s, sh, i)).join('')}</td></tr>`).join('')}</tbody></table>`;
+  const sceneCell = s => `<b>Esc. ${s.num}</b> ${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}${sceneElements(s).map(x => `<div class="pr-el"><b>${x.l}:</b> ${esc(x.v.join(', '))}</div>`).join('')}${P.scenes[s.id]?.notes ? `<div class="pr-el"><b>Notas:</b> ${esc(P.scenes[s.id].notes)}</div>` : ''}`;
+  const shotTable = x => {
+    const seen = new Set(); // los detalles de la escena salen una vez por día
+    const info = s => { if (seen.has(s.id)) return `<b>Esc. ${s.num}</b> ${esc(sceneMoment(s))}`; seen.add(s.id); return sceneCell(s); };
+    return `<table class="pr-table"><thead><tr><th>Plano</th><th>Tipo</th><th>Descripción</th><th>Escena</th><th>Ref.</th></tr></thead><tbody>
+    ${x.shots.map(id => { const { s, sh, i } = L.all.get(id); return `<tr><td class="pr-strip ${stripClass(s)}"><b>${shotCode(s, i)}</b></td><td>${esc(sh.size)}<div class="pr-el">${esc(shotTech(sh).join(' · '))}</div></td><td>${esc(sh.desc)}${sceneParts(s, sh).map(p => `<div class="pr-q">«${esc(p.q)}»</div>`).join('')}</td><td>${info(s)}</td><td>${sh.img ? `<img class="pr-thumb" data-img="${sh.img}" alt="">` : ''}</td></tr>`; }).join('')}
+    ${x.bare.map(id => byId[id]).map(s => `<tr><td class="pr-strip ${stripClass(s)}">—</td><td></td><td>Sin planos</td><td>${sceneCell(s)}</td><td></td></tr>`).join('')}</tbody></table>`;
+  };
+  const has = x => byShot ? x.shots.length + x.bare.length : x.scenes.length;
+  const sum = x => byShot ? `${x.shots.length} planos` : `${x.scenes.length} esc. · ${fmtE(x.scenes.reduce((a, id) => a + (byId[id]?.eighths || 0), 0))} pág.`;
+  const block = (title, x) => `<div class="pr-block ${byShot ? 'pr-long' : ''}"><h3>${esc(title)} <small>${sum(x)}</small></h3>${has(x) ? (byShot ? shotTable(x) : sceneTable(x.scenes)) : '<p>Sin nada asignado.</p>'}</div>`;
+  return L.days.map((x, i) => block(dayName(x.d, i), x)).join('') + (has(L.pool) ? block('Sin asignar', L.pool) : '') || '<p>Aún no hay plan de rodaje.</p>';
 }
 function prPresupuesto() {
   const B = P.budget, T = budgetTotals(), f = fitInfo(T);
@@ -922,7 +934,7 @@ async function prMoodboard(scenes) {
   for (const [sid, cv] of mbBoards()) {
     const sc = scenes.find(s => s.id === sid);
     const c = await mbRenderCanvas(cv, null, 1);
-    out.push(`<div class="pr-block pr-mb"><h3>${sc ? `${sc.num}. ${esc(sc.heading)}` : 'General'}</h3><img src="${c.toDataURL('image/jpeg', .9)}" alt=""></div>`);
+    out.push(`<div class="pr-block pr-mb"><h3>${esc(mbNames(scenes).get(sid))}</h3><img src="${c.toDataURL('image/jpeg', .9)}" alt=""></div>`);
   }
   return out.join('') || '<p>Aún no hay moodboards.</p>';
 }
@@ -969,10 +981,16 @@ async function exportZip(secs, withJson) {
     z.file('planos.csv', csv(rows));
   }
   if (secs.includes('rodaje')) {
-    const byId = Object.fromEntries(scenes.map(s => [s.id, s]));
-    const rows = [['Día', 'Fecha', 'Notas del día', 'Escena', 'I/E', 'Locación', 'Momento', 'Páginas', 'Personajes', 'Planos']];
-    P.days.forEach((d, i) => d.scenes.map(id => byId[id]).filter(Boolean).forEach(s => rows.push([i + 1, d.date || '', d.note || '', s.num, s.ie, s.loc, s.time, nf(Math.round(s.eighths / 8 * 1000) / 1000), s.chars.join(', '), meta(s.id).shots.map((sh, j) => shotCode(s, j)).join(' ')])));
+    const L = planDays(scenes), byId = L.byId, rows = [];
+    if (L.mode === 'shots') {
+      rows.push(['Día', 'Fecha', 'Notas del día', 'Orden', 'Plano', 'Escena', 'I/E', 'Locación', 'Momento', 'Tamaño', 'Lente', 'Movimiento', 'Descripción', 'Duración (s)']);
+      L.days.forEach((x, i) => x.shots.forEach((id, k) => { const { s, sh, i: n } = L.all.get(id); rows.push([i + 1, x.d.date || '', x.d.note || '', k + 1, shotCode(s, n), s.num, s.ie, s.loc, s.time, sh.size, sh.lens, sh.move, sh.desc, sh.dur ? nf(sh.dur) : '']); }));
+    } else {
+      rows.push(['Día', 'Fecha', 'Notas del día', 'Escena', 'I/E', 'Locación', 'Momento', 'Páginas', 'Personajes', 'Planos']);
+      L.days.forEach((x, i) => x.scenes.map(id => byId[id]).forEach(s => rows.push([i + 1, x.d.date || '', x.d.note || '', s.num, s.ie, s.loc, s.time, nf(Math.round(s.eighths / 8 * 1000) / 1000), s.chars.join(', '), meta(s.id).shots.map((sh, j) => shotCode(s, j)).join(' ')])));
+    }
     z.file('plan-de-rodaje.csv', csv(rows));
+    const xl = await exportShootXlsx(true); if (xl) z.file('script-de-rodaje.xlsx', xl);
   }
   if (secs.includes('presupuesto')) {
     const B = P.budget, T = budgetTotals();
@@ -984,7 +1002,7 @@ async function exportZip(secs, withJson) {
   if (secs.includes('moodboard')) for (const [sid, cv] of mbBoards()) {
     const sc = scenes.find(s => s.id === sid);
     const c = await mbRenderCanvas(cv, null, 2);
-    z.file(`moodboard/${sc ? 'escena-' + sc.num : 'general'}.png`, await new Promise(r => c.toBlob(r, 'image/png')));
+    z.file(`moodboard/${sc ? 'escena-' + sc.num : sid === 'general' ? 'general' : slug(mbPath(sid)) + '-' + sid.slice(-4)}.png`, await new Promise(r => c.toBlob(r, 'image/png')));
   }
   if (withJson) z.file(base + '.glanx.json', await backupJSON());
   const blob = await z.generateAsync({ type: 'blob' });
@@ -1004,7 +1022,7 @@ function sceneList(scenes, { general = false, right } = {}) {
     || '<p class="muted pad">Aún no hay escenas. En el guion, escribe un encabezado como <b>INT. CASA - NOCHE</b>.</p>'}</div>`;
 }
 function ensureSid(scenes, allowGeneral) {
-  if (allowGeneral && UI.sid === 'general') return;
+  if (allowGeneral && (UI.sid === 'general' || mbReg().some(b => b.id === UI.sid))) return;
   if (!scenes.some(s => s.id === UI.sid)) UI.sid = scenes[0]?.id || (allowGeneral ? 'general' : null);
 }
 function bindSide(onPick) {
@@ -1416,11 +1434,12 @@ function bdBudgetDialog() {
 function bdToBudget(cats) {
   const B = P.budget; let added = 0, upd = 0;
   const open = renderPresupuesto.open ||= new Set();
+  const planSids = planDays(getScenes()).days.map(x => x.sids);
   for (const el of bdElements().filter(e => cats.includes(e.cat))) {
     const [dname, mode] = BD_BUDGET[el.cat];
     let d = B.depts.find(x => fold(x.name) === fold(dname));
     if (!d) { d = { id: uid(), name: dname, items: [] }; B.depts.push(d); }
-    const days = P.days.filter(dy => dy.scenes.some(id => el.sids.has(id))).length;
+    const days = planSids.filter(ids => [...ids].some(id => el.sids.has(id))).length;
     const qty = mode === 'day' ? Math.max(1, days) : 1, src = 'bd:' + el.key;
     const it = B.depts.flatMap(x => x.items).find(i => i.src === src);
     if (it) { if (mode === 'day' && num(it.qty) !== qty) { it.qty = qty; upd++; } continue; }
@@ -1431,7 +1450,7 @@ function bdToBudget(cats) {
 }
 
 /* ================= PLANOS ================= */
-const shotCode = (s, i) => s.num + (i < 26 ? String.fromCharCode(65 + i) : 'Z' + (i - 25));
+const shotCode = (s, i) => String(s.base + i + 1);
 function renderPlanos() {
   const scenes = getScenes(); ensureSid(scenes);
   const s = scenes.find(x => x.id === UI.sid);
@@ -1580,94 +1599,321 @@ function showShotPop() {
 }
 const fmtDur = s => { s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; };
 
-/* ================= PLAN DE RODAJE ================= */
+/* ================= PLAN DE RODAJE =================
+   Dos formas de organizar: por planos o por escenas.
+   Por escenas: P.days[i].scenes (como siempre).
+   Por planos: P.days[i].shots (ids de plano en orden) y P.shotPool (planos dejados sin día a propósito).
+   Mientras nadie mueva un plano, el plan por planos se calcula a partir del de escenas sin escribir nada en el guion. */
 function stripClass(s) { return (s.ie === 'EXT' ? 'ext' : 'int') + '-' + (s.night ? 'night' : 'day'); }
-const openShots = new Set();
-function stripShots(s) {
-  return `<div class="strip-shots">${meta(s.id).shots.map((sh, i) => `<div class="ss-row"><b>${shotCode(s, i)}</b><span>${esc(sh.size) || '—'}</span><span class="muted">${esc([sh.lens, sh.move].filter(Boolean).join(' · '))}</span><span class="ss-desc">${esc(sh.desc)}</span><span class="muted">${sh.dur ? esc(sh.dur) + ' s' : ''}</span>${sh.img ? `<span class="ss-th"><img data-img="${sh.img}" alt=""></span>` : '<span></span>'}</div>`).join('')}
+const openShots = new Set(), openDet = new Set();
+function planMode() {
+  return (isRO() && UI.pm?.[P.id]) || P.planMode || (Object.values(P.scenes).some(m => m.shots?.length) ? 'shots' : 'scenes');
+}
+function allShots(scenes) {
+  const m = new Map();
+  scenes.forEach(s => (P.scenes[s.id]?.shots || []).forEach((sh, i) => m.set(sh.id, { id: sh.id, s, sh, i })));
+  return m;
+}
+// reparto de planos por día: { days: [[idPlano…]…], pool: [idPlano…] }
+function shotPlan(scenes) {
+  const all = allShots(scenes), placed = new Set(), out = P.days.map(() => []), loose = new Set(P.shotPool || []);
+  const put = (k, id) => { if (all.has(id) && !placed.has(id)) { placed.add(id); out[k].push(id); } };
+  P.days.forEach((d, k) => (d.shots || []).forEach(id => put(k, id)));
+  P.days.forEach((d, k) => { if (!d.shots) d.scenes.forEach(sid => (P.scenes[sid]?.shots || []).forEach(sh => { if (!loose.has(sh.id)) put(k, sh.id); })); });
+  // planos nuevos: van con sus compañeros de escena
+  for (const x of all.values()) {
+    if (placed.has(x.id) || loose.has(x.id)) continue;
+    const k = P.days.findIndex(d => d.scenes.includes(x.s.id)); if (k < 0) continue;
+    let at = -1; out[k].forEach((id, j) => { if (all.get(id).s.id === x.s.id) at = j; });
+    placed.add(x.id); out[k].splice(at < 0 ? out[k].length : at + 1, 0, x.id);
+  }
+  return { all, days: out, pool: [...all.keys()].filter(id => !placed.has(id)) };
+}
+// lo que se graba cada día según el plan elegido: planos, escenas sin planos y escenas implicadas
+function planDays(scenes, mode = planMode()) {
+  const byId = Object.fromEntries(scenes.map(s => [s.id, s]));
+  const hasNone = id => byId[id] && !P.scenes[id]?.shots?.length;
+  const assigned = new Set(P.days.flatMap(d => d.scenes));
+  const shotsOfScenes = ids => ids.flatMap(id => (P.scenes[id]?.shots || []).map(sh => sh.id));
+  if (mode === 'scenes') {
+    const days = P.days.map(d => { const ids = d.scenes.filter(id => byId[id]); return { d, scenes: ids, shots: shotsOfScenes(ids), bare: [], sids: new Set(ids) }; });
+    const pool = scenes.filter(s => !assigned.has(s.id)).map(s => s.id);
+    return { mode, byId, all: allShots(scenes), days, pool: { scenes: pool, shots: shotsOfScenes(pool), bare: [] } };
+  }
+  const R = shotPlan(scenes);
+  const days = P.days.map((d, k) => {
+    const bare = d.scenes.filter(hasNone), sids = new Set([...R.days[k].map(id => R.all.get(id).s.id), ...bare]);
+    return { d, shots: R.days[k], bare, sids, scenes: [...sids] };
+  });
+  const poolBare = scenes.filter(s => !assigned.has(s.id) && hasNone(s.id)).map(s => s.id);
+  return { mode, byId, all: R.all, days, pool: { shots: R.pool, bare: poolBare, scenes: [...new Set([...R.pool.map(id => R.all.get(id).s.id), ...poolBare])] } };
+}
+const hasShotPlan = () => P.days.some(d => d.shots);
+// fija el orden actual por planos antes de cambiarlo
+function fixShotPlan(scenes) { const R = shotPlan(scenes); P.days.forEach((d, k) => d.shots = R.days[k]); P.shotPool ||= []; }
+function movePlanShot(scenes, id, dayId, index) {
+  fixShotPlan(scenes);
+  P.days.forEach(d => d.shots = d.shots.filter(x => x !== id));
+  P.shotPool = P.shotPool.filter(x => x !== id);
+  const d = P.days.find(x => x.id === dayId);
+  if (d) d.shots.splice(index == null ? d.shots.length : index, 0, id); else P.shotPool.push(id);
+  // si toda la escena quedó junta, el plan por escenas se actualiza igual
+  const sid = allShots(scenes).get(id)?.s.id; if (!sid) return;
+  const where = new Set((P.scenes[sid].shots || []).map(sh => P.days.find(x => x.shots.includes(sh.id))?.id || ''));
+  if (where.size !== 1) return;
+  const [w] = where, cur = P.days.find(x => x.scenes.includes(sid))?.id || '';
+  if (w === cur) return;
+  P.days.forEach(x => x.scenes = x.scenes.filter(y => y !== sid));
+  P.days.find(x => x.id === w)?.scenes.push(sid);
+}
+function movePlanScene(sid, dayId, index) {
+  P.days.forEach(d => d.scenes = d.scenes.filter(x => x !== sid));
+  const to = P.days.find(x => x.id === dayId);
+  if (to) to.scenes.splice(index == null ? to.scenes.length : index, 0, sid);
+  const ids = (P.scenes[sid]?.shots || []).map(sh => sh.id); if (!ids.length) return;
+  const mine = new Set(ids);
+  if (P.shotPool) P.shotPool = P.shotPool.filter(x => !mine.has(x));
+  if (!hasShotPlan()) return;
+  P.days.forEach(d => { if (d.shots) d.shots = d.shots.filter(x => !mine.has(x)); });
+  if (!to?.shots) return;
+  // sus planos entran antes de los de la escena que le sigue ese día
+  const next = new Set(to.scenes.slice(to.scenes.indexOf(sid) + 1).flatMap(s => (P.scenes[s]?.shots || []).map(sh => sh.id)));
+  const at = to.shots.findIndex(x => next.has(x));
+  to.shots.splice(at < 0 ? to.shots.length : at, 0, ...ids);
+}
+const dayName = (d, i, fmt = { weekday: 'long', day: 'numeric', month: 'long' }) => `Día ${i + 1}${d.date ? ' · ' + new Date(d.date + 'T12:00').toLocaleDateString('es-CO', fmt) : ''}${d.note ? ' · ' + d.note : ''}`;
+const sceneMoment = s => [s.loc === '—' ? '' : s.loc, s.time].filter(Boolean).join(' · ') || s.heading;
+const shotTech = sh => [sh.lens, sh.move, sh.dur ? sh.dur + ' s' : ''].filter(Boolean);
+const sceneParts = (s, sh) => shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b])));
+function sceneElements(s) {
+  const m = P.scenes[s.id] || {};
+  return BD_CATS.map(([k, l, c]) => ({ l, c, v: [...new Set([...(k === 'cast' ? s.chars : []), ...(m.bd?.[k] || [])])] })).filter(x => x.v.length);
+}
+function sceneInfo(s) {
+  const els = sceneElements(s), notes = P.scenes[s.id]?.notes, txt = s.blocks.filter(b => b.x.trim());
+  return `<div class="si">
+    <div class="si-h"><b>Escena ${s.num}</b> ${esc(s.heading)} <span class="muted">· ${fmtE(s.eighths)} pág.</span></div>
+    ${els.map(x => `<div><b style="color:${x.c}">${x.l}:</b> ${esc(x.v.join(', '))}</div>`).join('')}
+    ${notes ? `<div class="si-notes"><b>Notas de la escena:</b> ${esc(notes)}</div>` : ''}
+    ${txt.length ? `<div class="excerpt script mini si-text">${txt.map(b => `<div class="el" data-t="${b.t}">${fmtHTML(b)}</div>`).join('')}</div>` : ''}
+  </div>`;
+}
+function stripShots(s, where) {
+  return `<div class="strip-shots">${meta(s.id).shots.map((sh, i) => `<div class="ss-row"><b>${shotCode(s, i)}</b><span>${esc(sh.size) || '—'}</span><span class="muted">${esc([sh.lens, sh.move].filter(Boolean).join(' · '))}</span><span class="ss-desc">${esc(sh.desc)}${where ? where(sh.id) : ''}${sceneParts(s, sh).map(p => `<i class="ps-q">«${esc(p.q)}»</i>`).join('')}</span><span class="muted">${sh.dur ? esc(sh.dur) + ' s' : ''}</span>${sh.img ? `<span class="ss-th" data-view="${sh.img}"><img data-img="${sh.img}" alt=""></span>` : '<span></span>'}</div>`).join('')}
+    ${sceneInfo(s)}
     <button class="btn ghost sm" data-goshot="${s.id}">Editar planos de la escena ${s.num} →</button></div>`;
 }
 function renderRodaje() {
-  const scenes = getScenes(); const byId = Object.fromEntries(scenes.map(s => [s.id, s]));
-  P.days.forEach(d => d.scenes = d.scenes.filter(id => byId[id]));
-  const assigned = new Set(P.days.flatMap(d => d.scenes));
-  const pool = scenes.filter(s => !assigned.has(s.id));
-  const dayOpts = sid => `<select class="inp" data-move="${sid}" title="Mover a…"><option value="">Sin asignar</option>${P.days.map((d, i) => `<option value="${d.id}" ${d.scenes.includes(sid) ? 'selected' : ''}>Día ${i + 1}</option>`).join('')}</select>`;
-  const strip = s => `<div class="strip ${stripClass(s)}" draggable="${!isRO()}" data-sid="${s.id}">
-    <span class="grip">⋮⋮</span><span class="n">${s.num}</span><span>${s.ie || '—'}</span><span class="loc" title="${esc(s.heading)}">${esc(s.loc)}</span>
+  const scenes = getScenes();
+  P.days.forEach(d => d.scenes = d.scenes.filter(id => scenes.some(s => s.id === id)));
+  const L = planDays(scenes), byId = L.byId, byShot = L.mode === 'shots';
+  const dayOpts = (kind, id, cur) => `<select class="inp" data-move="${id}" data-kind="${kind}" title="Mover a…"><option value="">Sin asignar</option>${P.days.map((d, i) => `<option value="${d.id}" ${d.id === cur ? 'selected' : ''}>Día ${i + 1}</option>`).join('')}</select>`;
+  // plan por escenas: avisa si un plano se graba otro día distinto al de su escena
+  const split = !byShot && hasShotPlan() ? shotPlan(scenes) : null;
+  const where = sid => split && (id => {
+    const k = split.days.findIndex(a => a.includes(id)), own = P.days.findIndex(d => d.scenes.includes(sid));
+    return k === own ? '' : ` <em class="ss-where">(en el plan por planos: ${k < 0 ? 'sin día' : 'Día ' + (k + 1)})</em>`;
+  });
+  const sceneStrip = (s, cur) => `<div class="strip ${stripClass(s)}" draggable="${!isRO()}" data-kind="scene" data-id="${s.id}">
+    <span class="grip">⋮⋮</span><span class="n">${byShot ? 'E' : ''}${s.num}</span><span>${s.ie || '—'}</span><span class="loc" title="${esc(s.heading)}">${esc(s.loc)}</span>
     <span class="time-c">${esc(s.time) || '—'}</span><span>${fmtE(s.eighths)}</span><span class="chars">${esc(s.chars.join(', '))}</span>
-    ${meta(s.id).shots.length ? `<button class="shots-b ${openShots.has(s.id) ? 'on' : ''}" data-shots="${s.id}" title="Ver los planos de la escena">${meta(s.id).shots.length} planos ${openShots.has(s.id) ? '▴' : '▾'}</button>` : `<button class="shots-b none" data-goshot="${s.id}" title="Añadir planos en la pestaña Planos">+ planos</button>`}
-    ${dayOpts(s.id)}</div>${openShots.has(s.id) ? stripShots(s) : ''}`;
-  const nShots = ids => ids.reduce((a, id) => a + meta(id).shots.length, 0);
+    ${meta(s.id).shots.length ? `<button class="shots-b ${openShots.has(s.id) ? 'on' : ''}" data-shots="${s.id}" title="Ver los planos y la información de la escena">${meta(s.id).shots.length} planos ${openShots.has(s.id) ? '▴' : '▾'}</button>` : `<button class="shots-b none" data-goshot="${s.id}" title="Añadir planos en la pestaña Planos">+ planos</button>`}
+    ${dayOpts('scene', s.id, cur)}</div>${openShots.has(s.id) ? stripShots(s, where(s.id)) : ''}`;
+  const shotStrip = (id, cur, k, n) => {
+    const { s, sh, i } = L.all.get(id), open = openDet.has(id), els = sceneElements(s), notes = P.scenes[s.id]?.notes;
+    return `<div class="strip pstrip ${stripClass(s)}" draggable="${!isRO()}" data-kind="shot" data-id="${id}">
+      <span class="grip">⋮⋮</span><span class="n" title="Plano ${shotCode(s, i)}">${shotCode(s, i)}</span>
+      <div class="ps-main">
+        <div class="ps-top"><b>${esc(sh.size) || 'Plano'}</b>${shotTech(sh).map(x => `<span class="ps-tag">${esc(x)}</span>`).join('')}</div>
+        <div class="ps-desc">${esc(sh.desc) || '<span class="muted">Sin descripción</span>'}</div>
+        ${sceneParts(s, sh).map(p => `<i class="ps-q">«${esc(p.q)}»</i>`).join('')}
+        <div class="ps-scene" title="${esc(s.heading)}"><b>Escena ${s.num}</b> · ${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}</div>
+        ${els.length ? `<div class="ps-els">${els.map(x => `<span style="--c:${x.c}"><b>${x.l}:</b> ${esc(x.v.join(', '))}</span>`).join('')}</div>` : ''}
+        ${notes ? `<div class="ps-notes">${esc(notes)}</div>` : ''}
+      </div>
+      <span class="ps-th">${sh.img ? `<span class="ss-th" data-view="${sh.img}"><img data-img="${sh.img}" alt=""></span>` : ''}</span>
+      <div class="ps-acts">${dayOpts('shot', id, cur)}
+        <div>${cur ? `<button class="iconbtn" data-smv="-1" title="Grabar antes" ${k ? '' : 'disabled'}>↑</button><button class="iconbtn" data-smv="1" title="Grabar después" ${k < n - 1 ? '' : 'disabled'}>↓</button>` : ''}
+        <button class="shots-b ${open ? 'on' : ''}" data-det="${id}">Ver escena ${open ? '▴' : '▾'}</button></div></div></div>
+      ${open ? `<div class="strip-shots">${sceneInfo(s)}<button class="btn ghost sm" data-goshot="${s.id}">Editar planos de la escena ${s.num} →</button></div>` : ''}`;
+  };
+  const zone = (x, cur) => byShot
+    ? x.shots.map((id, k) => shotStrip(id, cur, k, x.shots.length)).join('') + x.bare.map(id => sceneStrip(byId[id], cur)).join('')
+    : x.scenes.map(id => sceneStrip(byId[id], cur)).join('');
   const pages = ids => ids.reduce((a, id) => a + (byId[id]?.eighths || 0), 0);
-  const anyOpen = scenes.some(s => openShots.has(s.id));
+  const secs = ids => ids.reduce((a, id) => a + num(L.all.get(id)?.sh.dur), 0);
+  const summary = x => byShot
+    ? `${x.shots.length} planos · ${x.scenes.length} esc.${secs(x.shots) ? ' · ' + fmtDur(secs(x.shots)) : ''}`
+    : `${x.scenes.length} esc. · ${fmtE(pages(x.scenes))} pág. · ${x.shots.length} planos`;
+  const anyOpen = byShot ? [...openDet].some(id => L.all.has(id)) : scenes.some(s => openShots.has(s.id));
+  const empty = t => `<div class="empty">${t}</div>`;
   app.innerHTML = `<section class="main"><div class="main-narrow">
-    <div class="row" style="margin-bottom:6px"><h1 class="vt">Plan de rodaje</h1><span class="spacer"></span>
-      <button class="btn sm" data-allshots>${anyOpen ? 'Plegar planos' : 'Desplegar planos'}</button>
+    <div class="row" style="margin-bottom:6px"><h1 class="vt">Plan de rodaje</h1>
+      <span class="seg"><button class="btn sm ${byShot ? 'pri' : ''}" data-pm="shots">Por planos</button><button class="btn sm ${byShot ? '' : 'pri'}" data-pm="scenes">Por escenas</button></span><span class="spacer"></span>
+      <button class="btn sm" data-xlsx title="Hoja con una fila por plano para anotar video, audio y notas">⬇ Excel de rodaje</button>
+      <button class="btn sm" data-allshots>${byShot ? (anyOpen ? 'Plegar escenas' : 'Desplegar escenas') : (anyOpen ? 'Plegar planos' : 'Desplegar planos')}</button>
       <button class="btn sm" data-sortloc>Ordenar sin asignar por locación</button><button class="btn pri" data-addday>+ Día de rodaje</button></div>
-    <p class="sub">Arrastra cada tira al día en que se graba (o usa el selector de la derecha). ${scenes.length} escenas · ${fmtE(pages(scenes.map(s => s.id)))} páginas en total.</p>
+    <p class="sub">Arrastra cada ${byShot ? 'plano' : 'escena'} al día en que se graba y en el orden que quieras (o usa el selector de la derecha). ${L.all.size} planos · ${scenes.length} escenas · ${fmtE(pages(scenes.map(s => s.id)))} páginas en total.</p>
     <div class="legend" style="margin-bottom:14px"><span style="--sc:#e9e6dc">INT · día</span><span style="--sc:#f5cf3d">EXT · día</span><span style="--sc:#4f7cff">INT · noche</span><span style="--sc:#3fbf7f">EXT · noche</span></div>
     <div class="days">
-      ${P.days.map((d, i) => `<div class="day" data-day="${d.id}">
+      ${L.days.map((x, i) => { const d = x.d; return `<div class="day" data-day="${d.id}">
         <div class="day-h"><b>Día ${i + 1}</b><input class="inp" type="date" data-date="${d.id}" value="${esc(d.date || '')}">
           <input class="inp" data-dnote="${d.id}" value="${esc(d.note || '')}" placeholder="Locación, llamado, notas…" style="flex:1;min-width:160px">
-          <span class="muted">${d.scenes.length} esc. · ${fmtE(pages(d.scenes))} pág. · ${nShots(d.scenes)} planos</span>
+          <span class="muted">${summary(x)}</span>
           <button class="iconbtn" data-dmv="${i}" data-dir="-1" title="Subir día">↑</button><button class="iconbtn" data-dmv="${i}" data-dir="1" title="Bajar día">↓</button>
           <button class="iconbtn" data-delday="${d.id}" title="Borrar día">×</button></div>
-        <div class="zone" data-zone="${d.id}">${d.scenes.map(id => strip(byId[id])).join('') || '<div class="empty">Arrastra escenas aquí</div>'}</div>
-        <div class="day-end">Fin del día ${i + 1} — ${fmtE(pages(d.scenes))} páginas</div></div>`).join('')}
-      <div class="day"><div class="day-h"><b>Sin asignar</b><span class="muted">${pool.length} escenas</span></div>
-        <div class="zone" data-zone="">${pool.map(strip).join('') || '<div class="empty">Todas las escenas tienen día. 🎬</div>'}</div></div>
+        <div class="zone" data-zone="${d.id}">${zone(x, d.id) || empty(`Arrastra ${byShot ? 'planos' : 'escenas'} aquí`)}</div>
+        <div class="day-end">Fin del día ${i + 1} — ${byShot ? x.shots.length + ' planos' : fmtE(pages(x.scenes)) + ' páginas'}</div></div>`; }).join('')}
+      <div class="day"><div class="day-h"><b>Sin asignar</b><span class="muted">${byShot ? L.pool.shots.length + ' planos' + (L.pool.bare.length ? ` · ${L.pool.bare.length} esc. sin planos` : '') : L.pool.scenes.length + ' escenas'}</span></div>
+        <div class="zone" data-zone="">${zone(L.pool, '') || empty('Todo tiene día. 🎬')}</div></div>
     </div></div></section>`;
   hydrate();
   const main = $('.main');
-  const moveTo = (sid, dayId, index) => {
-    P.days.forEach(d => d.scenes = d.scenes.filter(x => x !== sid));
-    if (dayId) { const d = P.days.find(x => x.id === dayId); const at = index == null ? d.scenes.length : index; d.scenes.splice(at, 0, sid); }
-    save(); keepScroll(renderRodaje);
-  };
+  const redraw = () => { save(); keepScroll(renderRodaje); };
+  const move = (kind, id, dayId, index) => { if (kind === 'shot') movePlanShot(scenes, id, dayId, index); else movePlanScene(id, dayId, byShot ? null : index); redraw(); };
   main.addEventListener('click', e => {
+    const pm = e.target.closest('[data-pm]');
+    if (pm) { if (isRO()) (UI.pm ||= {})[P.id] = pm.dataset.pm; else { P.planMode = pm.dataset.pm; save(); } keepScroll(renderRodaje); return; }
+    if (e.target.closest('[data-xlsx]')) { exportShootXlsx(); return; }
     const sb = e.target.closest('[data-shots]');
     if (sb) { const id = sb.dataset.shots; openShots.has(id) ? openShots.delete(id) : openShots.add(id); keepScroll(renderRodaje); return; }
+    const dt = e.target.closest('[data-det]');
+    if (dt) { const id = dt.dataset.det; openDet.has(id) ? openDet.delete(id) : openDet.add(id); keepScroll(renderRodaje); return; }
     const gs = e.target.closest('[data-goshot]');
     if (gs) { UI.sid = gs.dataset.goshot; UI.shotsAll = false; go('planos'); return; }
-    if (e.target.closest('[data-allshots]')) { if (anyOpen) openShots.clear(); else scenes.forEach(s => meta(s.id).shots.length && openShots.add(s.id)); keepScroll(renderRodaje); return; }
-    if (e.target.closest('[data-addday]')) { P.days.push({ id: uid(), date: '', note: '', scenes: [] }); save(); keepScroll(renderRodaje); return; }
+    if (e.target.closest('[data-allshots]')) {
+      if (byShot) { if (anyOpen) openDet.clear(); else L.all.forEach((x, id) => openDet.add(id)); }
+      else if (anyOpen) openShots.clear(); else scenes.forEach(s => meta(s.id).shots.length && openShots.add(s.id));
+      keepScroll(renderRodaje); return;
+    }
+    const sm = e.target.closest('[data-smv]');
+    if (sm) {
+      const id = sm.closest('.strip').dataset.id, x = L.days.find(y => y.shots.includes(id)), j = x.shots.indexOf(id) + +sm.dataset.smv;
+      if (j >= 0 && j < x.shots.length) move('shot', id, x.d.id, j); return;
+    }
+    if (e.target.closest('[data-addday]')) { P.days.push({ id: uid(), date: '', note: '', scenes: [], ...(hasShotPlan() ? { shots: [] } : {}) }); redraw(); return; }
     if (e.target.closest('[data-sortloc]')) {
-      const firstPool = pool.slice().sort((a, b) => a.loc.localeCompare(b.loc) || (a.ie > b.ie ? 1 : -1) || a.night - b.night);
-      // agrupa: crea un día por locación con las escenas sin asignar
-      if (!firstPool.length) return toast('No hay escenas sin asignar');
-      if (!confirm('¿Crear un día de rodaje por cada locación con las escenas sin asignar?')) return;
-      const groups = {}; firstPool.forEach(s => (groups[s.loc] ||= []).push(s.id));
-      Object.entries(groups).forEach(([loc, ids]) => P.days.push({ id: uid(), date: '', note: loc, scenes: ids }));
-      save(); keepScroll(renderRodaje); return;
+      const ids = L.pool.scenes;
+      if (!ids.length) return toast(`No hay ${byShot ? 'planos' : 'escenas'} sin asignar`);
+      if (!confirm(`¿Crear un día de rodaje por cada locación con ${byShot ? 'los planos' : 'las escenas'} sin asignar?`)) return;
+      const groups = {}; ids.map(id => byId[id]).sort((a, b) => a.loc.localeCompare(b.loc) || (a.ie > b.ie ? 1 : -1) || a.night - b.night).forEach(s => (groups[s.loc] ||= []).push(s.id));
+      Object.entries(groups).forEach(([loc, sids]) => {
+        if (byShot) fixShotPlan(scenes);
+        const d = { id: uid(), date: '', note: loc, scenes: [], ...(hasShotPlan() || byShot ? { shots: [] } : {}) }; P.days.push(d);
+        sids.forEach(sid => {
+          const mine = byShot ? L.pool.shots.filter(id => L.all.get(id).s.id === sid) : [];
+          if (mine.length) mine.forEach(id => movePlanShot(scenes, id, d.id)); else movePlanScene(sid, d.id);
+        });
+      });
+      redraw(); return;
     }
     const dd = e.target.closest('[data-delday]');
-    if (dd) { const d = P.days.find(x => x.id === dd.dataset.delday); if (d.scenes.length && !confirm('¿Borrar este día? Sus escenas vuelven a "Sin asignar".')) return; P.days = P.days.filter(x => x !== d); save(); keepScroll(renderRodaje); return; }
+    if (dd) {
+      const x = L.days.find(y => y.d.id === dd.dataset.delday), d = x.d;
+      if ((d.scenes.length || x.shots.length) && !confirm('¿Borrar este día? Lo que tenía vuelve a "Sin asignar".')) return;
+      if (byShot && x.shots.length) { fixShotPlan(scenes); P.shotPool.push(...x.shots); }
+      P.days = P.days.filter(y => y !== d); redraw(); return;
+    }
     const dm = e.target.closest('[data-dmv]');
-    if (dm) { const i = +dm.dataset.dmv, j = i + +dm.dataset.dir; if (j < 0 || j >= P.days.length) return; [P.days[i], P.days[j]] = [P.days[j], P.days[i]]; save(); keepScroll(renderRodaje); }
+    if (dm) { const i = +dm.dataset.dmv, j = i + +dm.dataset.dir; if (j < 0 || j >= P.days.length) return; [P.days[i], P.days[j]] = [P.days[j], P.days[i]]; redraw(); }
   });
   main.addEventListener('change', e => {
-    if (e.target.dataset.move !== undefined) moveTo(e.target.dataset.move, e.target.value || null);
+    if (e.target.dataset.move !== undefined) move(e.target.dataset.kind, e.target.dataset.move, e.target.value || null);
     if (e.target.dataset.date) { P.days.find(d => d.id === e.target.dataset.date).date = e.target.value; save(); }
   });
   main.addEventListener('input', e => { if (e.target.dataset.dnote) { P.days.find(d => d.id === e.target.dataset.dnote).note = e.target.value; save(); } });
   // Arrastrar y soltar
-  let dragSid = null; const line = document.createElement('div'); line.className = 'drop-line';
-  main.addEventListener('dragstart', e => { const s = e.target.closest('.strip'); if (!s) return; dragSid = s.dataset.sid; s.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragSid); });
-  main.addEventListener('dragend', () => { $$('.dragging').forEach(x => x.classList.remove('dragging')); line.remove(); $$('.zone.over').forEach(z => z.classList.remove('over')); dragSid = null; });
+  let drag = null; const line = document.createElement('div'); line.className = 'drop-line';
+  main.addEventListener('dragstart', e => { const s = e.target.closest?.('.strip'); if (!s) return; drag = { id: s.dataset.id, kind: s.dataset.kind }; s.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', drag.id); });
+  main.addEventListener('dragend', () => { $$('.dragging').forEach(x => x.classList.remove('dragging')); line.remove(); $$('.zone.over').forEach(z => z.classList.remove('over')); drag = null; });
   main.addEventListener('dragover', e => {
-    const z = e.target.closest('.zone'); if (!z || !dragSid) return; e.preventDefault();
+    const z = e.target.closest('.zone'); if (!z || !drag) return; e.preventDefault();
     $$('.zone.over').forEach(x => x !== z && x.classList.remove('over')); z.classList.add('over');
-    const after = $$('.strip:not(.dragging)', z).find(s => { const r = s.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    const after = $$(`.strip[data-kind="${drag.kind}"]:not(.dragging)`, z).find(s => { const r = s.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
     if (z.dataset.zone) { if (after) z.insertBefore(line, after); else z.appendChild(line); }
   });
   main.addEventListener('drop', e => {
-    const z = e.target.closest('.zone'); if (!z || !dragSid) return; e.preventDefault();
+    const z = e.target.closest('.zone'); if (!z || !drag) return; e.preventDefault();
     let idx = null;
-    if (z.dataset.zone) { idx = 0; for (const n of z.children) { if (n === line) break; if (n.classList.contains('strip') && n.dataset.sid !== dragSid) idx++; } }
-    moveTo(dragSid, z.dataset.zone || null, idx);
+    if (z.dataset.zone) {
+      idx = 0; let found = false;
+      for (const n of z.children) { if (n === line) { found = true; break; } if (n.classList.contains('strip') && n.dataset.kind === drag.kind && n.dataset.id !== drag.id) idx++; }
+      if (!found) idx = null;
+    }
+    move(drag.kind, drag.id, z.dataset.zone || null, idx);
   });
+}
+
+/* ---- Excel de rodaje: una fila por plano, con casillas en blanco para llenar grabando ---- */
+const XL_DAY = ['E1E8F5', 'FBEFD9', 'E4F1E4', 'F3E4F1', 'E0F1F1', 'F6E6E0'];
+const xmlEsc = v => String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function shootRows(scenes) {
+  const L = planDays(scenes), rows = [];
+  const add = (label, x, group) => {
+    const shotRow = id => { const { s, sh, i } = L.all.get(id); rows.push({ group, c: [label, s.num, sceneMoment(s), +shotCode(s, i), sh.size || '', [sh.desc, shotTech(sh).join(' · ')].filter(Boolean).join(' — ')] }); };
+    const bareRow = id => { const s = L.byId[id]; rows.push({ group, c: [label, s.num, sceneMoment(s), '—', '', ''] }); };
+    if (L.mode === 'shots') { x.shots.forEach(shotRow); x.bare.forEach(bareRow); }
+    else x.scenes.forEach(id => { const list = P.scenes[id]?.shots || []; if (list.length) list.forEach(a => shotRow(a.id)); else bareRow(id); });
+  };
+  L.days.forEach((x, i) => add(dayName(x.d, i, { weekday: 'short', day: 'numeric', month: 'short' }), x, i));
+  add('Sin asignar', L.pool, -1);
+  return rows;
+}
+async function exportShootXlsx(asBytes) {
+  syncNow(); flushSave();
+  try { await loadScript(LIBS.zip); } catch (e) { toast(e.message); return; }
+  const rows = shootRows(getScenes()); if (!rows.length) { toast('Aún no hay nada que exportar'); return; }
+  const HEAD = ['Día', 'Esc.', 'Momento', 'Plano', 'Tipo de plano', 'Descripción', 'Video cámara', 'Audio', 'Notas', 'Adicionales'];
+  const WIDTH = [30, 6, 30, 7, 22, 42, 22, 22, 34, 34];
+  // rellenos 2…: cabecera, casillas para llenar, «sin asignar» y un color por día
+  const fills = ['1F1F1F', 'FFF9DB', 'EDEDED', ...XL_DAY];
+  const solid = c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`;
+  const font = (sz, bold, italic, color) => `<font>${bold ? '<b/>' : ''}${italic ? '<i/>' : ''}<sz val="${sz}"/>${color ? `<color rgb="FF${color}"/>` : ''}<name val="Arial"/></font>`;
+  const fonts = [font(11), font(16, true), font(10, false, false, '595959'), font(9, false, true, '595959'), font(10, true, false, 'FFFFFF'), font(10), font(10, true)];
+  const xf = (f, fill, h, v = 'center', border = 1) => `<xf numFmtId="0" fontId="${f}" fillId="${fill}" borderId="${border}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${h}" vertical="${v}" wrapText="1"/></xf>`;
+  // estilos: 0 normal, 1 título, 2 subtítulo, 3 instrucciones, 4 cabecera, 5 casilla; luego tres por color (texto, centrado, plano)
+  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>',
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>', '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>',
+    xf(3, 0, 'left', 'top', 0), xf(4, 2, 'center'), xf(5, 3, 'left')];
+  [4, ...XL_DAY.map((_, i) => 5 + i)].forEach(f => xfs.push(xf(5, f, 'left'), xf(5, f, 'center'), xf(6, f, 'center')));
+  const side = n => `<${n} style="thin"><color rgb="FFBFBFBF"/></${n}>`;
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const styles = `${head}<styleSheet xmlns="${NS}"><fonts count="${fonts.length}">${fonts.join('')}</fonts>
+<fills count="${fills.length + 2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.map(solid).join('')}</fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${side('left')}${side('right')}${side('top')}${side('bottom')}<diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const col = i => String.fromCharCode(65 + i);
+  const cell = (ref, v, st) => v === '' || v == null ? `<c r="${ref}" s="${st}"/>` : typeof v === 'number' ? `<c r="${ref}" s="${st}"><v>${v}</v></c>` : `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`;
+  const row = (n, cells, ht) => `<row r="${n}"${ht ? ` ht="${ht}" customHeight="1"` : ''}>${cells}</row>`;
+  const today = new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+  const data = [
+    row(1, cell('A1', `${P.title} · Script de rodaje`, 1), 24),
+    row(2, cell('A2', `${P.author || 'Glanx Studio'} · Basado en el plan de rodaje del ${today}`, 2)),
+    row(3, cell('A3', 'Rellena las columnas con fondo amarillo claro (Video cámara, Audio, Notas, Adicionales). Ejemplo: Video = C0042.MP4 · Audio = ZOOM0012.WAV · Notas = toma 2 buena, luz cambió · Adicionales = 2da cam B-roll, repetir con lente 50mm', 3), 30),
+    row(5, HEAD.map((h, i) => cell(col(i) + 5, h, 4)).join(''), 24),
+    ...rows.map((r, k) => {
+      const n = 6 + k, base = 6 + (r.group < 0 ? 0 : 1 + r.group % XL_DAY.length) * 3;
+      const lines = Math.max(1, ...r.c.map((v, i) => Math.ceil(String(v ?? '').length / WIDTH[i])));
+      return row(n, r.c.map((v, i) => cell(col(i) + n, v, base + (i === 3 ? 2 : i === 1 ? 1 : 0))).join('') + [6, 7, 8, 9].map(i => cell(col(i) + n, '', 5)).join(''), Math.max(32, lines * 13 + 6));
+    })];
+  const last = 5 + rows.length;
+  const sheet = `${head}<worksheet xmlns="${NS}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:J${last}"/>
+<sheetViews><sheetView workbookViewId="0"><pane xSplit="4" ySplit="5" topLeftCell="E6" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="G6" sqref="G6"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>
+<cols>${WIDTH.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${data.join('')}</sheetData>
+<autoFilter ref="A5:J${last}"/><mergeCells count="1"><mergeCell ref="A3:J3"/></mergeCells>
+<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PK = 'http://schemas.openxmlformats.org/package/2006', CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  const z = new JSZip();
+  z.file('[Content_Types].xml', `${head}<Types xmlns="${PK}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${CT}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/></Types>`);
+  z.file('_rels/.rels', `${head}<Relationships xmlns="${PK}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file('xl/workbook.xml', `${head}<workbook xmlns="${NS}" xmlns:r="${R}"><sheets><sheet name="Script de rodaje" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Script de rodaje'!$A$5:$J$${last}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">'Script de rodaje'!$5:$5</definedName></definedNames></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${PK}/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
+  z.file('xl/styles.xml', styles); z.file('xl/worksheets/sheet1.xml', sheet);
+  if (asBytes) return z.generateAsync({ type: 'uint8array' });
+  const blob = await z.generateAsync({ type: 'blob', mimeType: CT + '.sheet' });
+  download(`${slug(P.title)}-script-de-rodaje.xlsx`, blob, CT + '.sheet'); toast('Excel de rodaje descargado');
 }
 
 /* ================= PRESUPUESTO ================= */
@@ -1799,7 +2045,9 @@ const MB_FONTS = {
 const MB_BGS = { paper: { label: 'Papel', c: '#f1efea' }, white: { label: 'Blanco', c: '#ffffff' }, kraft: { label: 'Kraft', c: '#cdb48d' }, dark: { label: 'Negro', c: '#161616' } };
 const MB_FRAMES = { none: 'Sin marco', white: 'Marco blanco', torn: 'Borde rasgado', tape: 'Con cinta' };
 const MB_PALETTE = ['#efeee8', '#282828', '#ba3f1e', '#cd711c', '#5b6b2e', '#2f4b6e', '#d9b48f', '#8a2f3c'];
-const MB = { sid: null, sel: null, scale: 1, hist: [], fut: [], histSid: null, editing: null, drag: null, remote: new Set() };
+const MB = { sid: null, ids: [], scale: 1, hist: [], fut: [], histSid: null, editing: null, drag: null, remote: new Set(),
+  cam: null, cams: {}, space: false, touches: new Map(), pinch: null, abort: null,
+  get sel() { return this.ids.length === 1 ? this.ids[0] : null; }, set sel(v) { this.ids = v ? [v] : []; } };
 
 function mbBoard(sid) {
   P.canvas ||= {};
@@ -1844,19 +2092,309 @@ function mbItemHTML(it) {
   else if (it.type === 'note') inner = `<div class="mb-note"><div class="mb-tx" style="${txStyle(it)}">${esc(it.text)}</div></div>`;
   else if (it.type === 'link') inner = mbLinkHTML(it);
   else inner = `<div class="mb-tx" style="${txStyle(it)}">${esc(it.text)}</div>`;
-  return `<div class="mb-item mb-${it.type}${MB.sel === it.id ? ' sel' : ''}" data-id="${it.id}" style="${st}">${inner}</div>`;
+  return `<div class="mb-item mb-${it.type}${MB.ids.includes(it.id) ? ' sel' : ''}" data-id="${it.id}" style="${st}">${inner}</div>`;
 }
+/* ---------- Tableros aparte de las escenas ----------
+   La lista vive en el «tablero» interno _tableros (un elemento por tablero): así se sincroniza en vivo
+   sin tablas nuevas y las versiones anteriores de la app no la tocan. */
+const MB_REG = '_tableros';
+const mbReg = () => (P.canvas?.[MB_REG]?.items || []).filter(b => b.type === 'board');
+function mbPath(id) {
+  const all = mbReg(), out = []; let b = all.find(x => x.id === id);
+  while (b && out.length < 8) { out.unshift(b.name); b = all.find(x => x.id === b.parent); }
+  return out.join(' › ');
+}
+function mbNames(scenes = getScenes()) {
+  const m = new Map([['general', 'General']]);
+  scenes.forEach(s => m.set(s.id, `${s.num}. ${s.heading}`));
+  mbReg().forEach(b => m.set(b.id, mbPath(b.id)));
+  return m;
+}
+function mbSideHTML(scenes) {
+  const all = mbReg(), ro = bodyRO();
+  const tree = (parent, depth) => all.filter(b => (all.some(x => x.id === b.parent) ? b.parent : '') === parent).map(b =>
+    `<button class="sc mb-tb ${UI.sid === b.id ? 'on' : ''}" data-sid="${b.id}" style="padding-left:${10 + depth * 16}px"><b>${depth ? '└' : '▦'}</b><span>${esc(b.name)}</span><i>${P.canvas?.[b.id]?.items.filter(i => i.type !== 'conn').length || ''}</i></button>`
+    + (UI.sid === b.id && !ro ? `<div class="mb-tbacts" style="padding-left:${26 + depth * 16}px"><button data-tb="sub">+ Subtablero</button><button data-tb="ren">Renombrar</button><button data-tb="del">Borrar</button></div>` : '')
+    + tree(b.id, depth + 1)).join('');
+  return sceneList(scenes, { general: true, right: x => P.canvas?.[x.id]?.items.length || '' })
+    + `<details class="mb-boards" ${mbPrefs().closed ? '' : 'open'}><summary>Tableros <span>${all.length}</span></summary><div class="scene-list">${tree('', 0) || '<p class="muted pad">Vestuario, utilería, locaciones… aparte de las escenas.</p>'}
+      ${ro ? '' : '<button class="btn sm mb-tbnew" data-tb="new">+ Nuevo tablero</button>'}</div></details>`;
+}
+function mbSide() { const a = $('.side'); if (a) { const st = a.scrollTop; a.innerHTML = mbSideHTML(getScenes()); a.scrollTop = st; } }
+const MB_BOARD_TPLS = ['vestuario', 'utileria', 'locaciones', 'paleta', 'referencias', 'blanco'];
+function mbBoardDialog(parent, rename) {
+  const d = $('#dialog'), scenes = getScenes(), parentName = parent && mbPath(parent);
+  const from = scenes.filter(s => P.canvas?.[s.id]?.items.length);
+  d.innerHTML = `<div class="dialog"><h3>${rename ? 'Renombrar tablero' : parent ? 'Nuevo subtablero de «' + esc(parentName) + '»' : 'Nuevo tablero'}</h3>
+    ${rename ? '' : `<label>Empezar con</label><select class="inp" id="tbTpl">${MB_BOARD_TPLS.map(k => `<option value="${k}" ${parent && k === 'blanco' ? 'selected' : ''}>${MB_TPLS[k].label}</option>`).join('')}
+      ${from.length ? `<optgroup label="Copiar el tablero de una escena">${from.map(s => `<option value="sc:${s.id}">${s.num}. ${esc(s.heading)}</option>`).join('')}</optgroup>` : ''}</select>`}
+    <label>Nombre</label><input class="inp" id="tbName" value="${esc(rename?.name || '')}" placeholder="${parent ? 'Ej.: nombre del personaje' : 'Ej.: Vestuario'}" maxlength="60">
+    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn pri" data-ok>${rename ? 'Guardar' : 'Crear'}</button></div></div>`;
+  d.hidden = false; setTimeout(() => $('#tbName')?.focus(), 30);
+  const ok = () => {
+    const typed = $('#tbName').value.trim();
+    if (rename) { if (!typed) return toast('Escribe un nombre'); rename.name = typed; d.hidden = true; save(); renderMoodboard(); return; }
+    const k = $('#tbTpl').value, sc = k.startsWith('sc:') && scenes.find(s => s.id === k.slice(3));
+    const name = typed || (sc ? sc.loc : k === 'blanco' ? '' : MB_TPLS[k].label.split(' (')[0]);
+    if (!name) return toast('Escribe un nombre');
+    const id = 't' + uid(); P.canvas ||= {};
+    (P.canvas[MB_REG] ||= { bg: 'paper', items: [] }).items.push({ id, type: 'board', name, parent: parent || '' });
+    P.canvas[id] = { bg: sc ? P.canvas[sc.id].bg : 'paper', items: sc ? mbCloneSet(P.canvas[sc.id].items, 0, 0) : MB_TPLS[k].build(name.toUpperCase()) };
+    d.hidden = true; UI.sid = id; renderMoodboard(); save();
+  };
+  d.onclick = e => { if (e.target === d || e.target.closest('[data-x]')) d.hidden = true; else if (e.target.closest('[data-ok]')) ok(); };
+  $('#tbName').onkeydown = e => { if (e.key === 'Enter') ok(); };
+}
+function mbBoardAct(k) {
+  if (bodyRO()) return roWarn();
+  const b = mbReg().find(x => x.id === UI.sid);
+  if (k === 'new') return mbBoardDialog('');
+  if (!b) return;
+  if (k === 'sub') return mbBoardDialog(b.id);
+  if (k === 'ren') return mbBoardDialog('', b);
+  const ids = [b.id]; for (let i = 0; i < ids.length; i++) mbReg().forEach(x => { if (x.parent === ids[i] && !ids.includes(x.id)) ids.push(x.id); });
+  const n = ids.reduce((a, id) => a + (P.canvas[id]?.items.length || 0), 0);
+  if (!confirm(`¿Borrar el tablero «${b.name}»${ids.length > 1 ? ` y sus ${ids.length - 1} subtableros` : ''}?${n ? ` Se borran ${n} elementos.` : ''} No se puede deshacer.`)) return;
+  P.canvas[MB_REG].items = P.canvas[MB_REG].items.filter(x => !ids.includes(x.id));
+  ids.forEach(id => delete P.canvas[id]);
+  UI.sid = 'general'; renderMoodboard(); save();
+}
+
+/* ---------- Geometría ---------- */
+const mbIsNode = it => it.type !== 'conn';
+const mbNodes = (cv = mbCv()) => cv.items.filter(mbIsNode);
+function mbBox(it, board = $('#mbBoard')) {
+  const h = it.type === 'text' ? (board?.querySelector(`[data-id="${it.id}"]`)?.offsetHeight || it.h || 40) : it.h;
+  const a = (it.rot || 0) * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const W = it.w * c + h * s, H = it.w * s + h * c;
+  return { x: it.x + it.w / 2 - W / 2, y: it.y + h / 2 - H / 2, w: W, h: H };
+}
+function mbUnion(boxes) {
+  const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y));
+  return { x, y, w: Math.max(...boxes.map(b => b.x + b.w)) - x, h: Math.max(...boxes.map(b => b.y + b.h)) - y };
+}
+// zona que ocupa el tablero: la hoja de 1600×900 si todo cabe en ella; si no, lo que haya, con margen
+function mbRegion(items, board) {
+  const sheet = { x: 0, y: 0, w: MB_W, h: MB_H }, nodes = items.filter(mbIsNode); if (!nodes.length) return sheet;
+  const u = mbUnion(nodes.map(i => mbBox(i, board)));
+  if (u.x >= -24 && u.y >= -24 && u.x + u.w <= MB_W + 24 && u.y + u.h <= MB_H + 24) return sheet;
+  return { x: Math.floor(u.x - 40), y: Math.floor(u.y - 40), w: Math.ceil(u.w + 80), h: Math.ceil(u.h + 80) };
+}
+
+/* ---------- Cámara: zoom y desplazamiento ---------- */
+const MB_PREF = 'glanx.mbprefs', MB_GRID = 20;
+const mbPrefs = () => { try { return { snap: true, ...JSON.parse(localStorage.getItem(MB_PREF)) }; } catch { return { snap: true }; } };
+const mbPrefSet = (k, v) => { try { localStorage.setItem(MB_PREF, JSON.stringify({ ...mbPrefs(), [k]: v })); } catch { } };
+function mbApply() {
+  const board = $('#mbBoard'), c = MB.cam; if (!board || !c) return;
+  MB.scale = c.s; MB.cams[P.id + MB.sid] = c;
+  board.style.transform = `translate(${c.x}px,${c.y}px) scale(${c.s})`; board.style.setProperty('--inv', 1 / c.s);
+  const pref = mbPrefs(), grid = $('#mbGrid');
+  if (grid) { const g = MB_GRID * c.s * (c.s < .45 ? 5 : 1); grid.hidden = !pref.grid; grid.style.backgroundSize = `${g}px ${g}px`; grid.style.backgroundPosition = `${c.x - g / 2}px ${c.y - g / 2}px`; }
+  const z = $('#mbZoomPct'); if (z) z.textContent = Math.round(c.s * 100) + ' %';
+  mbRulers(pref.rulers);
+}
+function mbZoom(s, cx, cy) {
+  const r = $('#mbStage').getBoundingClientRect(), c = MB.cam;
+  const px = cx == null ? r.width / 2 : cx - r.left, py = cy == null ? r.height / 2 : cy - r.top;
+  s = Math.max(.05, Math.min(6, s));
+  MB.cam = { x: px - (px - c.x) * s / c.s, y: py - (py - c.y) * s / c.s, s }; mbApply();
+}
+function mbFit() {
+  const st = $('#mbStage'); if (!st) return;
+  const W = st.clientWidth || 900, H = st.clientHeight || 520, r = mbRegion(mbCv().items, $('#mbBoard'));
+  const s = Math.max(.05, Math.min(2, (W - 32) / r.w, (H - 32) / r.h));
+  MB.cam = { s, x: (W - r.w * s) / 2 - r.x * s, y: (H - r.h * s) / 2 - r.y * s }; mbApply();
+}
+window.addEventListener('resize', () => { if ($('#mbBoard')) mbApply(); });
+function mbRulers(on) {
+  const h = $('#mbRulerH'), v = $('#mbRulerV'), st = $('#mbStage'); if (!h || !v || !st) return;
+  h.hidden = v.hidden = !on; if (!on) return;
+  const c = MB.cam, step = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(x => x * c.s >= 56) || 10000;
+  for (const [cv, horiz] of [[h, true], [v, false]]) {
+    const len = horiz ? st.clientWidth : st.clientHeight, dpr = window.devicePixelRatio || 1;
+    cv.width = (horiz ? len : 18) * dpr; cv.height = (horiz ? 18 : len) * dpr;
+    cv.style.width = (horiz ? len : 18) + 'px'; cv.style.height = (horiz ? 18 : len) + 'px';
+    const g = cv.getContext('2d'); if (!g) continue; g.scale(dpr, dpr);
+    g.fillStyle = '#1b1c22'; g.fillRect(0, 0, horiz ? len : 18, horiz ? 18 : len);
+    g.strokeStyle = '#6b6d78'; g.fillStyle = '#b6b8c2'; g.font = '9px Inter, sans-serif'; g.textBaseline = 'top';
+    const off = horiz ? c.x : c.y, sub = step / 5;
+    g.beginPath();
+    for (let u = Math.floor(-off / c.s / sub) * sub; u * c.s + off <= len; u += sub) {
+      const p = Math.round(u * c.s + off) + .5, major = Math.abs(u / step - Math.round(u / step)) < 1e-6, l = major ? 12 : 5;
+      if (horiz) { g.moveTo(p, 18); g.lineTo(p, 18 - l); if (major) g.fillText(String(Math.round(u)), p + 3, 2); }
+      else { g.moveTo(18, p); g.lineTo(18 - l, p); if (major) { g.save(); g.translate(2, p - 3); g.rotate(-Math.PI / 2); g.fillText(String(Math.round(u)), 0, 0); g.restore(); } }
+    }
+    g.stroke();
+  }
+}
+
+/* ---------- Selección y grupos ---------- */
+const mbSelItems = () => MB.ids.map(mbFind).filter(Boolean);
+// un clic en un elemento de un grupo selecciona el grupo entero
+function mbExpand(ids) {
+  const items = mbCv().items, gs = new Set(ids.map(id => mbFind(id)?.g).filter(Boolean));
+  return [...new Set([...ids, ...items.filter(i => i.g && gs.has(i.g)).map(i => i.id)])];
+}
+function mbSetSel(ids, quiet) {
+  MB.ids = ids;
+  $$('#mbBoard .mb-item').forEach(el => el.classList.toggle('sel', ids.includes(el.dataset.id)));
+  if (!quiet) mbCtx();
+  mbSyncSel(); mbDrawConns();
+}
+// copia un conjunto de elementos con ids, grupos y flechas nuevos
+function mbCloneSet(items, dx, dy) {
+  const ids = {}, gs = {};
+  items.forEach(i => ids[i.id] = uid());
+  return items.filter(i => i.type !== 'conn' || (ids[i.from] && ids[i.to])).map(i => {
+    const n = { ...JSON.parse(JSON.stringify(mbClean(i))), id: ids[i.id] }; delete n.z;
+    if (n.type === 'conn') { n.from = ids[n.from]; n.to = ids[n.to]; } else { n.x += dx; n.y += dy; }
+    if (n.g) n.g = gs[n.g] ||= uid();
+    return n;
+  });
+}
+// los elegidos más las flechas que los unen entre sí
+function mbWithConns(ids) {
+  const set = new Set(ids);
+  return mbCv().items.filter(i => set.has(i.id) || (i.type === 'conn' && set.has(i.from) && set.has(i.to)));
+}
+function mbDelete(ids) {
+  const set = new Set(ids), cv = mbCv(); if (!set.size) return;
+  mbHist(); cv.items = cv.items.filter(i => !set.has(i.id) && !(i.type === 'conn' && (set.has(i.from) || set.has(i.to))));
+  MB.ids = []; save(); mbDraw();
+}
+function mbDuplicate() {
+  const src = mbWithConns(MB.ids).filter(mbIsNode); if (!src.length) return;
+  const made = mbCloneSet(mbWithConns(MB.ids), 24, 24);
+  mbHist(); mbCv().items.push(...made); MB.ids = made.filter(mbIsNode).map(i => i.id); save(); mbDraw();
+}
+function mbOrder(front) {
+  const items = mbCv().items, sel = items.filter(i => MB.ids.includes(i.id)); if (!sel.length) return;
+  mbHist(); mbZ(items);
+  const rest = items.filter(i => !MB.ids.includes(i.id)), zs = rest.map(i => i.z);
+  let z = rest.length ? (front ? Math.max(...zs) + 1 : Math.min(...zs) - sel.length) : 0;
+  sel.forEach(i => i.z = z++);
+  mbCv().items = items.sort(byZ); save(); mbDraw();
+}
+function mbGroup(on) {
+  const sel = mbSelItems().filter(mbIsNode); if (on && sel.length < 2) return toast('Selecciona dos o más elementos para agrupar');
+  if (!on && !sel.some(i => i.g)) return;
+  mbHist(); const g = uid(); sel.forEach(i => { if (on) i.g = g; else delete i.g; }); save(); mbDraw();
+  toast(on ? 'Agrupado: se mueven juntos (Alt+clic elige uno solo)' : 'Desagrupado');
+}
+// alinear y distribuir: cada grupo cuenta como una sola pieza
+function mbUnits() {
+  const m = new Map();
+  mbSelItems().filter(mbIsNode).forEach(i => { const k = i.g || i.id; if (!m.has(k)) m.set(k, []); m.get(k).push(i); });
+  return [...m.values()].map(items => ({ items, box: mbUnion(items.map(i => mbBox(i))) }));
+}
+function mbAlign(how) {
+  const U = mbUnits(); if (U.length < 2) return toast('Selecciona dos o más elementos');
+  const all = mbUnion(U.map(u => u.box)); mbHist();
+  const shift = (u, dx, dy) => u.items.forEach(i => { i.x = Math.round(i.x + dx); i.y = Math.round(i.y + dy); });
+  if (how === 'dh' || how === 'dv') {
+    if (U.length < 3) { MB.hist.pop(); return toast('Para distribuir hacen falta tres o más'); }
+    const [p, d] = how === 'dh' ? ['x', 'w'] : ['y', 'h'];
+    U.sort((a, b) => (a.box[p] + a.box[d] / 2) - (b.box[p] + b.box[d] / 2));
+    const gap = (all[d] - U.reduce((a, u) => a + u.box[d], 0)) / (U.length - 1);
+    let at = all[p];
+    U.forEach(u => { shift(u, p === 'x' ? at - u.box.x : 0, p === 'y' ? at - u.box.y : 0); at += u.box[d] + gap; });
+  } else U.forEach(u => {
+    const b = u.box;
+    shift(u, how === 'l' ? all.x - b.x : how === 'ch' ? all.x + all.w / 2 - (b.x + b.w / 2) : how === 'r' ? all.x + all.w - (b.x + b.w) : 0,
+      how === 't' ? all.y - b.y : how === 'cv' ? all.y + all.h / 2 - (b.y + b.h / 2) : how === 'b' ? all.y + all.h - (b.y + b.h) : 0);
+  });
+  save(); mbDraw();
+}
+
+/* ---------- Imán y guías ---------- */
+// busca el borde o centro más cercano; devuelve cuánto hay que correr y dónde dibujar la guía
+function mbSnapAxis(points, targets, lim) {
+  let best = null;
+  for (const p of points) for (const t of targets) { const d = t - p; if (Math.abs(d) <= lim && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t }; }
+  return best;
+}
+function mbGuides(list) {
+  const board = $('#mbBoard'); if (!board) return;
+  board.querySelectorAll('.mb-guide').forEach(n => n.remove());
+  for (const g of list) {
+    const n = document.createElement('i'); n.className = 'mb-guide ' + (g.x != null ? 'v' : 'h');
+    if (g.x != null) n.style.left = g.x + 'px'; else n.style.top = g.y + 'px';
+    board.appendChild(n);
+  }
+}
+
+/* ---------- Flechas que siguen a los elementos ---------- */
+function mbConnGeom(c, boxOf) {
+  const a = boxOf(c.from), b = boxOf(c.to); if (!a || !b) return null;
+  const ac = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, bc = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  const horiz = Math.abs(bc.x - ac.x) / (a.w + b.w) >= Math.abs(bc.y - ac.y) / (a.h + b.h), gap = 8;
+  let p0, p1, c0, c1;
+  if (c.curve !== false) {
+    const dir = horiz ? Math.sign(bc.x - ac.x) || 1 : Math.sign(bc.y - ac.y) || 1;
+    p0 = horiz ? { x: ac.x + dir * (a.w / 2 + gap), y: ac.y } : { x: ac.x, y: ac.y + dir * (a.h / 2 + gap) };
+    p1 = horiz ? { x: bc.x - dir * (b.w / 2 + gap), y: bc.y } : { x: bc.x, y: bc.y - dir * (b.h / 2 + gap) };
+    const k = Math.max(30, Math.abs(horiz ? p1.x - p0.x : p1.y - p0.y) / 2) * dir;
+    c0 = horiz ? { x: p0.x + k, y: p0.y } : { x: p0.x, y: p0.y + k };
+    c1 = horiz ? { x: p1.x - k, y: p1.y } : { x: p1.x, y: p1.y - k };
+  } else {
+    const edge = (box, from, to) => { const dx = to.x - from.x, dy = to.y - from.y, t = Math.min((box.w / 2 + gap) / (Math.abs(dx) || 1e-9), (box.h / 2 + gap) / (Math.abs(dy) || 1e-9), .5); return { x: from.x + dx * t, y: from.y + dy * t }; };
+    p0 = edge(a, ac, bc); p1 = edge(b, bc, ac); c0 = p1; c1 = p0;
+  }
+  const head = (tip, from) => { const an = Math.atan2(tip.y - from.y, tip.x - from.x); return [tip, ...[2.7, -2.7].map(d => ({ x: tip.x + Math.cos(an + d) * 15, y: tip.y + Math.sin(an + d) * 15 }))]; };
+  const heads = c.arrows === 'none' ? [] : c.arrows === 'both' ? [head(p1, c1), head(p0, c0)] : [head(p1, c1)];
+  return { p0, p1, c0, c1, heads };
+}
+const mbConnColor = (c, bg) => c.color || (bg === 'dark' ? '#e8e8e8' : '#3a3a3a');
+function mbDrawConns() {
+  const svg = $('#mbConns'); if (!svg) return;
+  const cv = mbCv(), board = $('#mbBoard'), boxOf = id => { const i = mbFind(id); return i && mbIsNode(i) ? mbBox(i, board) : null; };
+  const f = n => Math.round(n * 10) / 10;
+  svg.innerHTML = cv.items.filter(i => i.type === 'conn').map(c => {
+    const g = mbConnGeom(c, boxOf); if (!g) return '';
+    const d = c.curve !== false ? `M${f(g.p0.x)} ${f(g.p0.y)}C${f(g.c0.x)} ${f(g.c0.y)} ${f(g.c1.x)} ${f(g.c1.y)} ${f(g.p1.x)} ${f(g.p1.y)}` : `M${f(g.p0.x)} ${f(g.p0.y)}L${f(g.p1.x)} ${f(g.p1.y)}`;
+    const col = esc(mbConnColor(c, cv.bg));
+    return `<g class="mb-conn${MB.ids.includes(c.id) ? ' sel' : ''}" data-conn="${c.id}"><path class="hit" d="${d}"/><path class="ln" d="${d}" stroke="${col}"${c.dash ? ' stroke-dasharray="10 8"' : ''}/>${g.heads.map(h => `<polygon fill="${col}" points="${h.map(p => f(p.x) + ',' + f(p.y)).join(' ')}"/>`).join('')}</g>`;
+  }).join('');
+}
+function mbConnect(from, to) {
+  if (!from || !to || from === to) return;
+  const items = mbCv().items;
+  const have = items.find(c => c.type === 'conn' && ((c.from === from && c.to === to) || (c.from === to && c.to === from)));
+  if (have) { mbSetSel([have.id]); return toast('Ya estaban conectados'); }
+  const c = { id: uid(), type: 'conn', from, to, x: 0, y: 0, w: 0, h: 0, rot: 0 };
+  mbHist(); items.push(c); MB.ids = [c.id]; save(); mbDraw();
+}
+
+/* ---------- Dibujo y selección en pantalla ---------- */
+function mbDraw() {
+  const board = $('#mbBoard'); if (!board) return;
+  const cv = mbCv();
+  MB.ids = MB.ids.filter(id => mbFind(id));
+  mbSetBg(cv.bg);
+  board.innerHTML = mbNodes(cv).map(mbItemHTML).join('') + (cv.items.length ? '' : `<div class="mb-empty"><b>Tablero en blanco</b><span>Elige una plantilla arriba o añade imágenes, títulos, colores, notas y enlaces.</span></div>`)
+    + `<svg id="mbConns" class="mb-conns" width="1" height="1"></svg><div id="mbSel" class="mb-sel" hidden><i class="mb-h mb-rs" data-h="rs" title="Tamaño (Mayús: libre)"></i><i class="mb-h mb-rt" data-h="rt" title="Girar"></i><i class="mb-h mb-ln" data-h="ln" title="Arrastra hasta otro elemento para conectarlos">↗</i></div>`;
+  hydrate(board); mbCtx(); mbSyncSel(); mbDrawConns();
+}
+function mbSetBg(bg) { const st = $('#mbStage'); if (st) { st.className = st.className.replace(/\bbg-\w+/g, '').trim() + ' bg-' + (bg || 'paper'); } }
 function mbPlace(el, it) {
   el.style.left = it.x + 'px'; el.style.top = it.y + 'px'; el.style.width = it.w + 'px';
   if (it.type !== 'text') el.style.height = it.h + 'px';
   el.style.transform = `rotate(${it.rot || 0}deg)`;
-  mbSyncSel();
+  mbSyncSel(); mbDrawConns();
 }
 /* marco de selección con tiradores, siempre por encima de todo */
 function mbSyncSel() {
   const box = $('#mbSel'); if (!box) return;
   mbPeersDraw(); mbPresence();
-  const it = mbFind(MB.sel); const el = it && $(`#mbBoard [data-id="${it.id}"]`);
+  const sel = mbSelItems().filter(mbIsNode);
+  const it = sel.length === 1 && MB.ids.length === 1 ? sel[0] : null;
+  const el = it && $(`#mbBoard [data-id="${it.id}"]`);
+  box.classList.toggle('multi', sel.length > 1);
+  if (sel.length > 1) {
+    const u = mbUnion(sel.map(i => mbBox(i)));
+    box.hidden = false; Object.assign(box.style, { left: u.x + 'px', top: u.y + 'px', width: u.w + 'px', height: u.h + 'px', transform: 'none' }); return;
+  }
   if (!el) { box.hidden = true; return; }
   box.hidden = false;
   box.style.left = it.x + 'px'; box.style.top = it.y + 'px'; box.style.width = it.w + 'px';
@@ -1864,6 +2402,175 @@ function mbSyncSel() {
   box.style.transform = `rotate(${it.rot || 0}deg)`;
   box.classList.toggle('editing', MB.editing === it.id);
 }
+function mbPoint(e) { const r = $('#mbBoard').getBoundingClientRect(); return { x: (e.clientX - r.left) / MB.scale, y: (e.clientY - r.top) / MB.scale }; }
+function mbCenterPoint() { const r = $('#mbStage').getBoundingClientRect(); return mbPoint({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }); }
+
+/* ---------- Barra para varios elementos o una flecha ---------- */
+function mbCtxExtra(box) {
+  const sel = mbSelItems();
+  if (sel.length === 1 && sel[0].type === 'conn') {
+    const c = sel[0];
+    box.innerHTML = `<b class="mb-kind">Flecha</b><input type="color" data-ctx="color" value="${c.color || mbConnColor(c, mbCv().bg)}" title="Color">
+      <select class="inp mb-inl" data-ctx="curve"><option value="1" ${c.curve !== false ? 'selected' : ''}>Curva</option><option value="" ${c.curve === false ? 'selected' : ''}>Recta</option></select>
+      <select class="inp mb-inl" data-ctx="arrows">${[['end', 'Una punta'], ['both', 'Dos puntas'], ['none', 'Sin puntas']].map(([k, l]) => `<option value="${k}" ${(c.arrows || 'end') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <label class="muted"><input type="checkbox" data-ctx="dash" ${c.dash ? 'checked' : ''}> punteada</label><button class="btn sm" data-ctxb="flip">Invertir</button>
+      <span class="spacer"></span><button class="btn sm danger" data-ctxb="del" title="Supr">Borrar</button>`;
+    return true;
+  }
+  if (sel.length < 2) return false;
+  const grouped = sel.some(i => i.g);
+  const al = [['l', '⇤', 'Alinear a la izquierda'], ['ch', '↔', 'Centrar en horizontal'], ['r', '⇥', 'Alinear a la derecha'], ['t', '⤒', 'Alinear arriba'], ['cv', '↕', 'Centrar en vertical'], ['b', '⤓', 'Alinear abajo']];
+  box.innerHTML = `<b class="mb-kind">${sel.length} elementos</b><span class="muted">Alinear</span><span class="mb-seg">${al.map(([k, i, t]) => `<button class="btn sm" data-ctxb="al" data-v="${k}" title="${t}">${i}</button>`).join('')}</span>
+    <button class="btn sm" data-ctxb="al" data-v="dh" title="Mismo espacio en horizontal">Distribuir ↔</button><button class="btn sm" data-ctxb="al" data-v="dv" title="Mismo espacio en vertical">Distribuir ↕</button>
+    <button class="btn sm pri" data-ctxb="group" title="Ctrl+G">Agrupar</button>${grouped ? '<button class="btn sm" data-ctxb="ungroup" title="Ctrl+Mayús+G">Desagrupar</button>' : ''}
+    ${sel.length === 2 ? '<button class="btn sm" data-ctxb="link2" title="Flecha del primero al segundo">Conectar</button>' : ''}
+    <span class="spacer"></span><button class="btn sm" data-ctxb="copy">Copiar</button><button class="btn sm" data-ctxb="cut">Cortar</button><button class="btn sm" data-ctxb="dup" title="Ctrl+D">Duplicar</button><button class="btn sm" data-ctxb="front">Al frente</button><button class="btn sm" data-ctxb="back">Atrás</button><button class="btn sm danger" data-ctxb="del" title="Supr">Borrar</button>`;
+  return true;
+}
+
+/* ---------- Ratón, dedos y rueda sobre el lienzo ---------- */
+function mbDragWindow(onMove, onUp) {
+  const up = e => { window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); MB.abort = null; onUp(e); };
+  window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  MB.abort = () => up({ type: 'pointercancel' });
+}
+function mbPan(e, onTap) {
+  const o = { ...MB.cam }, sx = e.clientX, sy = e.clientY, id = e.pointerId; let moved = false;
+  $('#mbStage').classList.add('panning');
+  mbDragWindow(ev => {
+    if (ev.pointerId !== id) return;
+    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return; moved = true;
+    MB.cam = { s: o.s, x: o.x + ev.clientX - sx, y: o.y + ev.clientY - sy }; mbApply();
+  }, ev => { $('#mbStage')?.classList.remove('panning'); if (!moved && ev.type === 'pointerup') onTap?.(); });
+}
+function mbBand(e) {
+  const a = mbPoint(e), base = e.shiftKey || e.ctrlKey || e.metaKey ? [...MB.ids] : [];
+  const band = document.createElement('div'); band.className = 'mb-band';
+  mbSetSel(base);
+  mbDragWindow(ev => {
+    const b = mbPoint(ev), r = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+    if (!band.isConnected) $('#mbBoard').appendChild(band);
+    Object.assign(band.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+    const hit = mbNodes().filter(i => { const q = mbBox(i); return q.x < r.x + r.w && q.x + q.w > r.x && q.y < r.y + r.h && q.y + q.h > r.y; }).map(i => i.id);
+    mbSetSel([...new Set([...base, ...mbExpand(hit)])], true);
+  }, () => { band.remove(); mbCtx(); });
+}
+function mbMoveDrag(e, it) {
+  const ids = MB.ids.filter(id => { const x = mbFind(id); return x && mbIsNode(x); });
+  const orig = new Map(ids.map(id => { const x = mbFind(id); return [id, { x: x.x, y: x.y }]; }));
+  const sx = e.clientX, sy = e.clientY, s = MB.scale; let moved = false, start, targets;
+  mbDragWindow(ev => {
+    let dx = (ev.clientX - sx) / s, dy = (ev.clientY - sy) / s;
+    if (!moved && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+    if (!moved) {
+      mbHist(); moved = true; MB.drag = it.id;
+      start = mbUnion(ids.map(id => mbBox(mbFind(id))));
+      const others = mbNodes().filter(x => !orig.has(x.id)).map(x => mbBox(x));
+      targets = { x: others.flatMap(b => [b.x, b.x + b.w / 2, b.x + b.w]), y: others.flatMap(b => [b.y, b.y + b.h / 2, b.y + b.h]) };
+    }
+    const pref = mbPrefs(), guides = [];
+    if (pref.snap && !ev.altKey) {
+      const x = start.x + dx, y = start.y + dy;
+      const gx = mbSnapAxis([x, x + start.w / 2, x + start.w], targets.x, 7 / s), gy = mbSnapAxis([y, y + start.h / 2, y + start.h], targets.y, 7 / s);
+      if (gx) { dx += gx.d; guides.push({ x: gx.at }); } else if (pref.grid) dx += Math.round(x / MB_GRID) * MB_GRID - x;
+      if (gy) { dy += gy.d; guides.push({ y: gy.at }); } else if (pref.grid) dy += Math.round(y / MB_GRID) * MB_GRID - y;
+    }
+    const moving = [];
+    for (const [id, o] of orig) {
+      const x = mbFind(id); if (!x) continue;
+      x.x = Math.round(o.x + dx); x.y = Math.round(o.y + dy); moving.push(x);
+      const el = $(`#mbBoard .mb-item[data-id="${id}"]`); if (el) { el.style.left = x.x + 'px'; el.style.top = x.y + 'px'; }
+    }
+    mbSyncSel(); mbDrawConns(); mbGuides(guides); mbSendMove(moving);
+  }, () => { MB.drag = null; mbGuides([]); if (moved) save(); });
+}
+function mbHandleDrag(e, h) {
+  const it = mbFind(MB.sel), el = it && $(`#mbBoard .mb-item[data-id="${it.id}"]`); if (!el) return;
+  if (h === 'ln') {
+    const from = mbBox(it), line = document.createElementNS('http://www.w3.org/2000/svg', 'line'); line.setAttribute('class', 'tmp');
+    mbDragWindow(ev => {
+      const p = mbPoint(ev); if (!line.isConnected) $('#mbConns').appendChild(line);
+      for (const [k, v] of [['x1', from.x + from.w / 2], ['y1', from.y + from.h / 2], ['x2', p.x], ['y2', p.y]]) line.setAttribute(k, v);
+    }, ev => {
+      line.remove(); if (ev.type !== 'pointerup') return;
+      const to = document.elementsFromPoint(ev.clientX, ev.clientY).map(n => n.closest?.('.mb-item')).find(n => n && n.dataset.id !== it.id);
+      if (to) mbConnect(it.id, to.dataset.id);
+    });
+    return;
+  }
+  const s = MB.scale, sx = e.clientX, sy = e.clientY, o = { w: it.w, h: it.h || el.offsetHeight, rot: it.rot || 0 };
+  const rc = el.getBoundingClientRect(), cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2, ratio = o.h / o.w;
+  const targets = mbNodes().filter(x => x.id !== it.id).map(x => mbBox(x)).flatMap(b => [b.x, b.x + b.w]);
+  let moved = false;
+  mbDragWindow(ev => {
+    const dx = (ev.clientX - sx) / s, dy = (ev.clientY - sy) / s;
+    if (!moved && Math.hypot(dx, dy) * s < 3) return;
+    if (!moved) { mbHist(); moved = true; MB.drag = it.id; }
+    if (h === 'rs') {
+      const a = o.rot * Math.PI / 180, lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
+      let w = o.w + lx; const guides = [], pref = mbPrefs();
+      if (pref.snap && !ev.altKey && !o.rot) { const g = mbSnapAxis([it.x + w], targets, 7 / s); if (g) { w += g.d; guides.push({ x: g.at }); } else if (pref.grid) w = Math.round((it.x + w) / MB_GRID) * MB_GRID - it.x; }
+      it.w = Math.max(30, Math.round(w));
+      if (it.type !== 'text') it.h = (it.type === 'img') !== ev.shiftKey ? Math.round(it.w * ratio) : Math.max(24, Math.round(o.h + ly));
+      mbGuides(guides);
+    } else {
+      let ang = Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI + 90;
+      if (ang > 180) ang -= 360;
+      if (Math.abs(ang) < 3) ang = 0;
+      it.rot = Math.round(ang * 10) / 10;
+    }
+    mbPlace(el, it); mbSendMove([it]);
+  }, () => { MB.drag = null; mbGuides([]); if (moved) save(); });
+}
+function mbPointerDown(e) {
+  if (e.button === 2) return;
+  if (MB.space || e.button === 1 || bodyRO()) { e.preventDefault(); mbStopEdit(); return mbPan(e); }
+  const h = e.target.closest('.mb-h')?.dataset.h;
+  const el = e.target.closest('.mb-item');
+  if (!h && el && MB.editing === el.dataset.id) return;
+  mbStopEdit(); e.preventDefault();
+  if (document.activeElement?.matches?.('input,select,textarea')) document.activeElement.blur(); // si no, Supr borraría en la caja y no en el tablero
+  if (h) return mbHandleDrag(e, h);
+  const add = e.shiftKey || e.ctrlKey || e.metaKey;
+  const conn = e.target.closest('[data-conn]');
+  if (conn) return mbSetSel([conn.dataset.conn]);
+  if (!el) { if (e.pointerType === 'touch') return mbPan(e, () => mbSetSel([])); return mbBand(e); }
+  const it = mbFind(el.dataset.id); if (!it) return;
+  const group = e.altKey ? [it.id] : mbExpand([it.id]);
+  if (add) { const on = MB.ids.includes(it.id); mbSetSel(on ? MB.ids.filter(i => !group.includes(i)) : [...new Set([...MB.ids.filter(i => mbIsNode(mbFind(i) || {})), ...group])]); if (on) return; }
+  else if (e.altKey || !MB.ids.includes(it.id)) mbSetSel(group);
+  mbMoveDrag(e, it);
+}
+function mbBindCanvas(stage) {
+  stage.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return mbPointerDown(e);
+    MB.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (MB.touches.size === 1) return mbPointerDown(e);
+    if (MB.touches.size === 2) { MB.abort?.(); const [a, b] = [...MB.touches.values()]; MB.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (mbLive()) mbSendCur(mbPoint(e));
+    if (!MB.touches.has(e.pointerId)) return;
+    MB.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (MB.touches.size !== 2 || !MB.pinch) return;
+    const [a, b] = [...MB.touches.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1, x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, p = MB.pinch;
+    mbZoom(MB.cam.s * d / p.d, x, y); MB.cam = { ...MB.cam, x: MB.cam.x + x - p.x, y: MB.cam.y + y - p.y }; mbApply();
+    MB.pinch = { d, x, y };
+  });
+  const lift = e => { MB.touches.delete(e.pointerId); if (MB.touches.size < 2) MB.pinch = null; };
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => stage.addEventListener(t, lift));
+  stage.addEventListener('pointerleave', () => { if (mbLive()) mbSendCur(null); });
+  // rueda: mover; Ctrl + rueda (o pellizco en el panel táctil): acercar al cursor
+  stage.addEventListener('wheel', e => {
+    e.preventDefault();
+    const k = e.deltaMode === 1 ? 32 : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+    if (e.ctrlKey || e.metaKey) return mbZoom(MB.cam.s * Math.exp(-Math.max(-60, Math.min(60, dy)) * .004), e.clientX, e.clientY);
+    MB.cam = { s: MB.cam.s, x: MB.cam.x - (e.shiftKey && !dx ? dy : dx), y: MB.cam.y - (e.shiftKey && !dx ? 0 : dy) }; mbApply();
+  }, { passive: false });
+}
+function mbSpace(on) { MB.space = on; $('#mbStage')?.classList.toggle('pan', on); }
+document.addEventListener('keyup', e => { if (e.key === ' ' && MB.space) { e.preventDefault(); mbSpace(false); } });
+window.addEventListener('blur', () => mbSpace(false));
 
 /* ---------- Plantillas ---------- */
 const mbT = (text, x, y, w, o = {}) => ({ id: uid(), type: 'text', text, x, y, w, h: 40, rot: o.rot || 0, font: o.font || 'sans', size: o.size || 18, color: o.color || '#3a3a3a', align: o.align || 'left' });
@@ -1923,6 +2630,18 @@ const MB_TPLS = {
     mbH('REFERENCIAS', 1100, 500), mbT('personajes parecidos en cine o series', 1100, 550, 440),
     mbS(1095, 600, 235, 160, -2, 'Referencia'), mbS(1345, 595, 205, 175, 2, 'Referencia'), mbS(1170, 770, 240, 110, -1, 'Referencia')
   ] },
+  vestuario: { label: 'Vestuario', build: t => [mbTitle(t, 'VESTUARIO'),
+    ...['Personaje 1', 'Personaje 2', 'Personaje 3', 'Personaje 4'].flatMap((n, i) => [mbH(n, 60 + i * 385, 120, 330, { size: 30 }), mbS(60 + i * 385, 180, 330, 400, 0, 'Prenda'), mbS(60 + i * 385, 600, 155, 150, -2, 'Detalle'), mbS(235 + i * 385, 605, 155, 150, 2, 'Accesorio')]),
+    mbN('Quién lo consigue y para cuándo:', 60, 780, 330, 100, -1)] },
+  utileria: { label: 'Utilería', build: t => [mbTitle(t, 'UTILERÍA'),
+    ...[0, 1, 2, 3, 4, 5, 6, 7].flatMap(i => [mbS(60 + (i % 4) * 385, 130 + Math.floor(i / 4) * 370, 330, 270, 0, 'Objeto'), mbT('Objeto · quién lo trae · estado', 60 + (i % 4) * 385, 412 + Math.floor(i / 4) * 370, 330, { align: 'center' })])] },
+  locaciones: { label: 'Locaciones', build: t => [mbTitle(t, 'LOCACIONES'),
+    ...[0, 1, 2].flatMap(i => [mbH('Locación ' + (i + 1), 60 + i * 510, 120, 460, { size: 30 }), mbS(60 + i * 510, 180, 460, 300, 0, 'Vista general'), mbS(60 + i * 510, 500, 220, 170, -1, 'Detalle'), mbS(300 + i * 510, 500, 220, 170, 1, 'Luz'), mbN('Dirección:\nContacto:\nPermiso / costo:', 60 + i * 510, 695, 460, 170)])] },
+  paleta: { label: 'Paleta', build: t => [mbTitle(t, 'PALETA'),
+    ...['#1f2a36', '#2f4b6e', '#ba3f1e', '#cd711c', '#d9b48f', '#efeee8'].map((c, i) => mbC(c, 70 + i * 250, 140, 220, 220)),
+    mbH('Dónde se ve cada color', 60, 420, 700, { size: 30 }), ...[0, 1, 2, 3].map(i => mbS(60 + i * 385, 490, 330, 360, 0, 'Referencia'))] },
+  referencias: { label: 'Referencias', build: t => [mbTitle(t, 'REFERENCIAS'),
+    ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => mbS(60 + (i % 4) * 385, 130 + Math.floor(i / 4) * 370, 330, 330, 0, 'Referencia'))] },
   blanco: { label: 'En blanco', build: () => [] }
 };
 
@@ -2015,15 +2734,16 @@ function mbOpenLink(it) {
 /* ---------- Vista ---------- */
 function renderMoodboard() {
   const scenes = getScenes(); ensureSid(scenes, true);
-  const sid = UI.sid; const s = scenes.find(x => x.id === sid);
+  const sid = UI.sid; const s = scenes.find(x => x.id === sid), tb = mbReg().find(b => b.id === sid);
   if (MB.histSid !== sid) { MB.hist = []; MB.fut = []; MB.histSid = sid; MB.sel = null; MB.remote.clear(); }
-  MB.sid = sid; MB.editing = null;
-  const cv = mbBoard(sid);
-  app.innerHTML = `<div class="layout"><aside class="side">${sceneList(scenes, { general: true, right: x => P.canvas?.[x.id]?.items.length || '' })}</aside>
+  MB.sid = sid; MB.editing = null; MB.touches.clear(); MB.pinch = null;
+  const cv = mbBoard(sid), pref = mbPrefs();
+  const tog = (k, l, t) => `<button data-mbv="${k}" class="${pref[k] ? 'on' : ''}" title="${t}">${l}</button>`;
+  app.innerHTML = `<div class="layout"><aside class="side">${mbSideHTML(scenes)}</aside>
   <section class="main mb-main">
     <div class="mb-bar">
       <div class="row">
-        <b class="mb-title">${s ? s.num + ' · ' + esc(s.heading) : 'Moodboard general'}</b><span class="spacer"></span>
+        <b class="mb-title">${s ? s.num + ' · ' + esc(s.heading) : tb ? '▦ ' + esc(mbPath(tb.id)) : 'Moodboard general'}</b><span class="spacer"></span>
         <button class="btn sm" data-mb="img">+ Imagen</button><button class="btn sm" data-mb="title">+ Título</button>
         <button class="btn sm" data-mb="text">+ Texto</button><button class="btn sm" data-mb="color">+ Color</button>
         <button class="btn sm" data-mb="note">+ Nota</button><button class="btn sm" data-mb="slot">+ Hueco</button><button class="btn sm" data-mb="link">+ Enlace</button>
@@ -2035,31 +2755,26 @@ function renderMoodboard() {
       </div>
       <div class="row mb-ctx" id="mbCtx"></div>
     </div>
-    <div class="mb-stage" id="mbStage"><div class="mb-wrap" id="mbWrap"><div class="mb-board bg-${cv.bg}" id="mbBoard"></div></div></div>
-    <p class="muted mb-help">Arrastra imágenes desde tu PC o pégalas con Ctrl+V (también sobre un hueco) · doble clic en un texto para escribir · Ctrl+C / Ctrl+X copia o corta y Ctrl+V pega (también en otra escena) · Supr borra · Ctrl+D duplica · Ctrl+Z deshace</p>
+    <div class="mb-view">
+      <div class="mb-stage bg-${cv.bg}" id="mbStage"><div class="mb-grid" id="mbGrid" hidden></div><div class="mb-board" id="mbBoard"></div></div>
+      <canvas class="mb-ruler h" id="mbRulerH" hidden></canvas><canvas class="mb-ruler v" id="mbRulerV" hidden></canvas>
+      <div class="mb-zoom">${tog('grid', 'Cuadrícula', 'Mostrar la cuadrícula')}${tog('snap', 'Imán', 'Pegarse a otros elementos y a la cuadrícula (Alt lo suelta)')}${tog('rulers', 'Reglas', 'Mostrar las reglas')}<i></i>
+        <button data-mbv="out" title="Alejar (−)">−</button><button data-mbv="one" id="mbZoomPct" title="Ver al 100 % (1)"></button><button data-mbv="in" title="Acercar (+)">+</button><button data-mbv="fit" title="Ver todo (0)">Ajustar a todo</button></div>
+    </div>
+    <p class="muted mb-help">Ctrl + rueda: zoom · rueda o Espacio + arrastrar: moverte · arrastra en el fondo para elegir varios (Mayús suma) · Ctrl+G agrupa · tirador ↗ para unir con flecha · Ctrl+C / X / V · Ctrl+D duplica · Supr borra · Ctrl+Z deshace</p>
   </section></div>`;
-  bindSide(id => { mbStopEdit(); UI.sid = id; renderMoodboard(); });
-  mbDraw(); mbFit(); mbBind(); mbPresence();
+  $('.side').addEventListener('click', e => {
+    const a = e.target.closest('[data-tb]'); if (a) return mbBoardAct(a.dataset.tb);
+    const b = e.target.closest('[data-sid]'); if (b) { mbStopEdit(); UI.sid = b.dataset.sid; renderMoodboard(); }
+  });
+  $('.side').addEventListener('toggle', e => { if (e.target.matches('.mb-boards')) mbPrefSet('closed', !e.target.open); }, true);
+  const saved = MB.cams[P.id + sid];
+  mbDraw(); MB.cam = saved || null; if (saved) mbApply(); else mbFit();
+  mbBind(); mbPresence();
+  // las fuentes y las imágenes pueden llegar después: se reacomodan marco y flechas
+  document.fonts?.ready?.then(() => { if ($('#mbBoard') && MB.sid === sid) { mbSyncSel(); mbDrawConns(); } });
   if (!cv.items.length) mbCtx(true);
 }
-function mbDraw() {
-  const board = $('#mbBoard'); if (!board) return;
-  const cv = mbCv();
-  board.className = `mb-board bg-${cv.bg}`;
-  board.innerHTML = cv.items.map(mbItemHTML).join('') + (cv.items.length ? '' : `<div class="mb-empty"><b>Tablero en blanco</b><span>Elige una plantilla arriba o añade imágenes, títulos, colores, notas y enlaces.</span></div>`)
-    + `<div id="mbSel" class="mb-sel" hidden><i class="mb-h mb-rs" data-h="rs" title="Tamaño (Mayús: libre)"></i><i class="mb-h mb-rt" data-h="rt" title="Girar"></i></div>`;
-  hydrate(board); mbCtx(); mbSyncSel();
-}
-function mbFit() {
-  const stage = $('#mbStage'), wrap = $('#mbWrap'), board = $('#mbBoard'); if (!stage) return;
-  const top = stage.getBoundingClientRect().top;
-  const s = Math.max(.2, Math.min((stage.clientWidth - 4) / MB_W, (innerHeight - top - 46) / MB_H));
-  MB.scale = s;
-  wrap.style.width = MB_W * s + 'px'; wrap.style.height = MB_H * s + 'px';
-  board.style.transform = `scale(${s})`; board.style.setProperty('--inv', 1 / s);
-}
-window.addEventListener('resize', () => { if ($('#mbBoard')) mbFit(); });
-
 function mbHist() { MB.hist.push(JSON.stringify(mbCv())); if (MB.hist.length > 60) MB.hist.shift(); MB.fut = []; }
 function mbUndo(redo) {
   const from = redo ? MB.fut : MB.hist, to = redo ? MB.hist : MB.fut;
@@ -2074,21 +2789,9 @@ function mbUndo(redo) {
   }
   if (MB.remote.size) { snap.items.sort(byZ); mbZ(snap.items); }
   P.canvas[MB.sid] = snap;
-  if (!mbFind(MB.sel)) MB.sel = null;
   save(); mbDraw();
 }
-function mbSelect(id) {
-  if (MB.sel === id) return;
-  MB.sel = id;
-  $$('#mbBoard .mb-item').forEach(el => el.classList.toggle('sel', el.dataset.id === id));
-  mbCtx(); mbSyncSel();
-}
-function mbPoint(e) { const r = $('#mbBoard').getBoundingClientRect(); return { x: (e.clientX - r.left) / MB.scale, y: (e.clientY - r.top) / MB.scale }; }
-function mbCenterPoint() {
-  const st = $('#mbStage').getBoundingClientRect(), r = $('#mbBoard').getBoundingClientRect();
-  const cx = (Math.min(st.right, r.right) + Math.max(st.left, r.left)) / 2, cy = (Math.min(st.bottom, r.bottom) + Math.max(st.top, r.top)) / 2;
-  return { x: (cx - r.left) / MB.scale, y: (cy - r.top) / MB.scale };
-}
+const mbSelect = id => mbSetSel(id ? [id] : []);
 function mbAdd(it, edit) {
   mbHist(); mbCv().items.push(it); MB.sel = it.id; save(); mbDraw();
   if (edit) { const el = $(`#mbBoard [data-id="${it.id}"]`); if (el) mbEdit(el, it); }
@@ -2128,6 +2831,7 @@ async function mbReplaceImg(it) { const [f] = await pickFiles('image/*'); if (f)
 
 function mbEdit(el, it) {
   const tx = el.querySelector('.mb-tx'); if (!tx) return;
+  if (bodyRO()) return roWarn();
   mbHist(); MB.editing = it.id; el.classList.add('editing');
   try { tx.contentEditable = 'plaintext-only'; } catch { tx.contentEditable = 'true'; }
   if (tx.contentEditable !== 'plaintext-only') tx.contentEditable = 'true';
@@ -2142,13 +2846,14 @@ function mbEdit(el, it) {
   let typed = false;
   tx.onkeydown = ev => { if (ev.key === 'Escape') { ev.preventDefault(); tx.blur(); } ev.stopPropagation(); };
   // en la nube los socios ven lo que se escribe mientras se escribe
-  tx.oninput = () => { mbSyncSel(); if (mbLive()) { it.text = tx.innerText.replace(/\n$/, ''); typed = true; save(); } }; mbSyncSel();
+  tx.oninput = () => { mbSyncSel(); mbDrawConns(); if (mbLive()) { it.text = tx.innerText.replace(/\n$/, ''); typed = true; save(); } }; mbSyncSel();
 }
 function mbStopEdit() { if (MB.editing) document.activeElement?.blur?.(); }
 
 /* ---------- Barra del elemento seleccionado ---------- */
 function mbCtx(empty) {
   const box = $('#mbCtx'); if (!box) return;
+  if (mbCtxExtra(box)) return;
   const it = mbFind(MB.sel);
   if (!it) { box.innerHTML = `<span class="muted">${empty ? 'Empieza con una <b>plantilla</b> (Moodboard visual, Escena, Personaje) o en blanco.' : 'Selecciona un elemento del tablero para editarlo.'}</span>`; return; }
   const font = () => `<select class="inp mb-inl" data-ctx="font">${Object.entries(MB_FONTS).map(([k, f]) => `<option value="${k}" ${it.font === k ? 'selected' : ''}>${f.label}</option>`).join('')}</select>
@@ -2176,12 +2881,20 @@ function mbCtx(empty) {
     <button class="btn sm" data-ctxb="copy" title="Copiar (Ctrl+C) para pegarlo aquí o en otra escena">Copiar</button><button class="btn sm" data-ctxb="cut" title="Cortar (Ctrl+X) para llevarlo a otra escena">Cortar</button><button class="btn sm" data-ctxb="dup" title="Ctrl+D">Duplicar</button><button class="btn sm" data-ctxb="front">Al frente</button><button class="btn sm" data-ctxb="back">Atrás</button>
     <button class="btn sm" data-ctxb="rot0" title="Quitar el giro">0°</button><button class="btn sm danger" data-ctxb="del" title="Supr">Borrar</button>`;
 }
-function mbRedrawItem(it) { const el = $(`#mbBoard [data-id="${it.id}"]`); if (!el) return mbDraw(); const t = document.createElement('template'); t.innerHTML = mbItemHTML(it); const n = t.content.firstChild; el.replaceWith(n); hydrate(n); mbSyncSel(); }
+function mbRedrawItem(it) { const el = $(`#mbBoard [data-id="${it.id}"]`); if (!el) return mbDraw(); const t = document.createElement('template'); t.innerHTML = mbItemHTML(it); const n = t.content.firstChild; el.replaceWith(n); hydrate(n); mbSyncSel(); mbDrawConns(); }
 
 /* ---------- Eventos ---------- */
 function mbBind() {
-  const board = $('#mbBoard'), stage = $('#mbStage'), main = $('.mb-main');
+  const stage = $('#mbStage'), main = $('.mb-main');
   main.addEventListener('click', async e => {
+    const v = e.target.closest('[data-mbv]');
+    if (v) {
+      const k = v.dataset.mbv;
+      if (k === 'fit') return mbFit();
+      if (k === 'one') return mbZoom(1);
+      if (k === 'in' || k === 'out') return mbZoom(MB.cam.s * (k === 'in' ? 1.25 : .8));
+      const on = !mbPrefs()[k]; mbPrefSet(k, on); v.classList.toggle('on', on); return mbApply();
+    }
     const b = e.target.closest('[data-mb]');
     if (b) {
       const k = b.dataset.mb;
@@ -2193,27 +2906,33 @@ function mbBind() {
       if (k === 'paste') return mbPasteClip();
       return mbNew(k);
     }
-    const c = e.target.closest('[data-ctxb]'); if (!c) return;
-    const it = mbFind(MB.sel); if (!it) return; const items = mbCv().items; const k = c.dataset.ctxb;
-    if (k === 'edit') { const el = $(`#mbBoard [data-id="${it.id}"]`); return mbEdit(el, it); }
+    const c = e.target.closest('[data-ctxb]'); if (!c || !MB.ids.length) return;
+    const k = c.dataset.ctxb, it = mbFind(MB.sel);
+    if (k === 'copy' || k === 'cut') { const x = mbCopy(k === 'cut'); if (x) navigator.clipboard?.writeText(MB_MARK + x.t).catch(() => {}); return; }
+    if (k === 'view') { if (it) openImage(await imgGet(it.img)); return; }
+    if (k === 'open') return it && mbOpenLink(it);
+    if (bodyRO()) return roWarn();
+    if (k === 'dup') return mbDuplicate();
+    if (k === 'front' || k === 'back') return mbOrder(k === 'front');
+    if (k === 'del') return mbDelete(MB.ids);
+    if (k === 'al') return mbAlign(c.dataset.v);
+    if (k === 'group' || k === 'ungroup') return mbGroup(k === 'group');
+    if (k === 'link2') return mbConnect(MB.ids[0], MB.ids[1]);
+    if (!it) return;
+    if (k === 'edit') return mbEdit($(`#mbBoard [data-id="${it.id}"]`), it);
     if (k === 'replace') return mbReplaceImg(it);
-    if (k === 'open') return mbOpenLink(it);
     if (k === 'refresh') return mbFetchLink(it);
-    if (k === 'view') { openImage(await imgGet(it.img)); return; }
-    if (k === 'copy' || k === 'cut') { const c = mbCopy(k === 'cut'); if (c) navigator.clipboard?.writeText(MB_MARK + c.t).catch(() => {}); return; }
     mbHist();
     if (k === 'align') it.align = c.dataset.v;
-    else if (k === 'dup') { const n = { ...JSON.parse(JSON.stringify(it)), id: uid(), x: it.x + 24, y: it.y + 24 }; items.push(n); MB.sel = n.id; }
-    else if (k === 'front') { mbZ(items); it.z = Math.max(...items.map(i => i.z)) + 1; items.splice(items.indexOf(it), 1); items.push(it); }
-    else if (k === 'back') { mbZ(items); it.z = Math.min(...items.map(i => i.z)) - 1; items.splice(items.indexOf(it), 1); items.unshift(it); }
     else if (k === 'rot0') it.rot = 0;
-    else if (k === 'del') { items.splice(items.indexOf(it), 1); MB.sel = null; }
+    else if (k === 'flip') [it.from, it.to] = [it.to, it.from];
     save(); mbDraw();
   });
   main.addEventListener('focusin', e => { if (e.target.closest('[data-ctx]')) mbHist(); });
   const ctxInput = e => {
     const t = e.target.closest('[data-ctx]'); if (!t) return; const it = mbFind(MB.sel); if (!it) return;
     const k = t.dataset.ctx;
+    if (it.type === 'conn') { it[k] = k === 'dash' ? t.checked : k === 'curve' ? !!t.value : t.value; save(); return mbDrawConns(); }
     if (k === 'size') it.size = Math.max(8, Math.min(200, num(t.value) || 20));
     else if (k === 'label') it.label = t.checked;
     else if (k === 'mode') { it.mode = t.value; if (it.mode === 'compact') it.h = 58; else { it.w = Math.max(it.w, 240); it.h = Math.round(it.w * 9 / 16 + 64); } }
@@ -2232,52 +2951,18 @@ function mbBind() {
         const tpl = MB_TPLS[s.value]; s.value = '';
         if (cv.items.length && !confirm(`¿Cambiar el tablero por la plantilla «${tpl.label}»? Lo que hay se quita (puedes deshacer con Ctrl+Z).`)) return;
         const sc = getScenes().find(x => x.id === MB.sid);
-        mbHist(); cv.items = tpl.build(sc ? sc.heading : (P.title || '').toUpperCase()); MB.sel = null; save(); mbDraw();
+        const tb = mbReg().find(x => x.id === MB.sid);
+        mbHist(); cv.items = tpl.build(sc ? sc.heading : tb ? tb.name.toUpperCase() : (P.title || '').toUpperCase()); MB.sel = null; save(); mbDraw(); mbFit();
       }
       return;
     }
     ctxInput(e);
   });
 
-  // mover, cambiar tamaño, girar
-  board.addEventListener('pointerdown', e => {
-    const h = e.target.closest('.mb-h')?.dataset.h;
-    const el = h ? $(`#mbBoard [data-id="${MB.sel}"]`) : e.target.closest('.mb-item');
-    if (!el) { mbStopEdit(); mbSelect(null); return; }
-    if (MB.editing === el.dataset.id && !h) return;
-    mbStopEdit();
-    const it = mbFind(el.dataset.id); if (!it) return;
-    mbSelect(it.id);
-    e.preventDefault();
-    const cap = e.target.closest('.mb-h') || el; cap.setPointerCapture(e.pointerId);
-    const s = MB.scale, sx = e.clientX, sy = e.clientY, o = { x: it.x, y: it.y, w: it.w, h: it.h || el.offsetHeight, rot: it.rot || 0 };
-    const rc = el.getBoundingClientRect(), cx = rc.left + rc.width / 2, cy = rc.top + rc.height / 2;
-    const ratio = o.h / o.w; let moved = false;
-    const mv = ev => {
-      const dx = (ev.clientX - sx) / s, dy = (ev.clientY - sy) / s;
-      if (!moved && Math.hypot(dx, dy) < 3) return;
-      if (!moved) { mbHist(); moved = true; MB.drag = it.id; }
-      if (!h) { it.x = Math.round(o.x + dx); it.y = Math.round(o.y + dy); }
-      else if (h === 'rs') {
-        const a = o.rot * Math.PI / 180, lx = dx * Math.cos(a) + dy * Math.sin(a), ly = -dx * Math.sin(a) + dy * Math.cos(a);
-        it.w = Math.max(30, Math.round(o.w + lx));
-        if (it.type !== 'text') it.h = (it.type === 'img') !== ev.shiftKey ? Math.round(it.w * ratio) : Math.max(24, Math.round(o.h + ly));
-      } else if (h === 'rt') {
-        let ang = Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180 / Math.PI + 90;
-        if (ang > 180) ang -= 360;
-        if (Math.abs(ang) < 3) ang = 0;
-        it.rot = Math.round(ang * 10) / 10;
-      }
-      mbPlace(el, it); mbSendMove(it);
-    };
-    const up = () => { cap.removeEventListener('pointermove', mv); cap.removeEventListener('pointerup', up); cap.removeEventListener('pointercancel', up); MB.drag = null; if (moved) save(); };
-    cap.addEventListener('pointermove', mv); cap.addEventListener('pointerup', up); cap.addEventListener('pointercancel', up);
-  });
-  // cursor visible para los socios
-  board.addEventListener('pointermove', e => { if (mbLive()) mbSendCur(mbPoint(e)); });
-  board.addEventListener('pointerleave', () => { if (mbLive()) mbSendCur(null); });
-  board.addEventListener('dblclick', e => {
+  mbBindCanvas(stage);
+  stage.addEventListener('dblclick', async e => {
     const el = e.target.closest('.mb-item'); if (!el) return; const it = mbFind(el.dataset.id); if (!it) return;
+    if (bodyRO()) { if (it.type === 'img') openImage(await imgGet(it.img)); else if (it.type === 'link') mbOpenLink(it); return; }
     if (it.type === 'text' || it.type === 'note') mbEdit(el, it);
     else if (it.type === 'img' || it.type === 'slot') mbReplaceImg(it);
     else if (it.type === 'link') mbOpenLink(it);
@@ -2287,6 +2972,7 @@ function mbBind() {
   stage.addEventListener('dragleave', e => { if (!stage.contains(e.relatedTarget)) stage.classList.remove('over'); });
   stage.addEventListener('drop', e => {
     e.preventDefault(); stage.classList.remove('over');
+    if (bodyRO()) return roWarn();
     const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
     if (!files.length) { const u = urlsIn((e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')).split('\n').filter(l => !l.startsWith('#')).join(' ')); if (u.length) mbAddLinks(u, mbPoint(e)); return; }
     const slotEl = document.elementsFromPoint(e.clientX, e.clientY).map(n => n.closest?.('.mb-slot')?.closest('.mb-item')).find(Boolean);
@@ -2296,21 +2982,33 @@ function mbBind() {
   });
 }
 document.addEventListener('keydown', e => {
-  if (!P || UI.view !== 'moodboard' || !$('#mbBoard') || MB.editing) return;
+  if (!P || UI.view !== 'moodboard' || !$('#mbBoard') || MB.editing || !$('#lightbox').hidden || !$('#dialog').hidden) return;
   if (e.target.closest('input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"]')) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === ' ') { e.preventDefault(); return mbSpace(true); }
+  if (!mod && (e.key === '+' || e.key === '=')) return mbZoom(MB.cam.s * 1.25);
+  if (!mod && e.key === '-') return mbZoom(MB.cam.s * .8);
+  if (!mod && e.key === '0') return mbFit();
+  if (!mod && e.key === '1') return mbZoom(1);
+  if (mod && k === 'a') { e.preventDefault(); return mbSetSel(mbNodes().map(i => i.id)); }
+  if (e.key === 'Escape') return mbSetSel([]);
+  if (bodyRO()) return;
   if (mod && k === 'z') { e.preventDefault(); return mbUndo(e.shiftKey); }
   if (mod && k === 'y') { e.preventDefault(); return mbUndo(true); }
-  const it = mbFind(MB.sel); if (!it) return;
-  const items = mbCv().items;
-  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); mbHist(); items.splice(items.indexOf(it), 1); MB.sel = null; save(); mbDraw(); }
-  else if (mod && k === 'd') { e.preventDefault(); mbHist(); const n = { ...JSON.parse(JSON.stringify(it)), id: uid(), x: it.x + 24, y: it.y + 24 }; items.push(n); MB.sel = n.id; save(); mbDraw(); }
-  else if (e.key === 'Escape') mbSelect(null);
-  else if (e.key === 'Enter' && (it.type === 'text' || it.type === 'note')) { e.preventDefault(); mbEdit($(`#mbBoard [data-id="${it.id}"]`), it); }
-  else if (e.key.startsWith('Arrow')) {
+  if (!MB.ids.length) return;
+  const it = mbFind(MB.sel);
+  if (mod && k === 'g') { e.preventDefault(); return mbGroup(!e.shiftKey); }
+  if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return mbDelete(MB.ids); }
+  if (mod && k === 'd') { e.preventDefault(); return mbDuplicate(); }
+  if (e.key === 'Enter' && it && (it.type === 'text' || it.type === 'note')) { e.preventDefault(); return mbEdit($(`#mbBoard [data-id="${it.id}"]`), it); }
+  if (e.key.startsWith('Arrow')) {
+    const sel = mbSelItems().filter(mbIsNode); if (!sel.length) return;
     e.preventDefault(); const d = e.shiftKey ? 10 : 1;
-    if (e.key === 'ArrowLeft') it.x -= d; if (e.key === 'ArrowRight') it.x += d; if (e.key === 'ArrowUp') it.y -= d; if (e.key === 'ArrowDown') it.y += d;
-    mbPlace($(`#mbBoard [data-id="${it.id}"]`), it); mbSendMove(it); save();
+    for (const x of sel) {
+      if (e.key === 'ArrowLeft') x.x -= d; if (e.key === 'ArrowRight') x.x += d; if (e.key === 'ArrowUp') x.y -= d; if (e.key === 'ArrowDown') x.y += d;
+      const el = $(`#mbBoard .mb-item[data-id="${x.id}"]`); if (el) mbPlace(el, x);
+    }
+    mbSendMove(sel); save();
   }
 });
 /* ---------- Copiar, cortar y pegar elementos (entre escenas y entre guiones) ----------
@@ -2318,13 +3016,13 @@ document.addEventListener('keydown', e => {
 const MB_CLIP = 'glanx.mbclip', MB_MARK = 'glanx-moodboard:';
 function mbClipGet() { try { const c = JSON.parse(localStorage.getItem(MB_CLIP)); return c?.items?.length ? c : null; } catch { return null; } }
 function mbCopy(cut) {
-  const it = mbFind(MB.sel); if (!it) return null;
+  const list = mbWithConns(MB.ids); if (!list.some(mbIsNode)) return null;
   if (cut && bodyRO()) { roWarn(); return null; }
-  const c = { t: Date.now(), pid: P.id, items: [mbClean(JSON.parse(JSON.stringify(it)))] };
+  const c = { t: Date.now(), pid: P.id, items: list.map(i => mbClean(JSON.parse(JSON.stringify(i)))) };
   try { localStorage.setItem(MB_CLIP, JSON.stringify(c)); } catch { toast('No se pudo copiar: el navegador está lleno'); return null; }
   const b = $('#mbPasteBtn'); if (b) b.hidden = false;
-  if (cut) { mbHist(); const items = mbCv().items; items.splice(items.indexOf(it), 1); MB.sel = null; save(); mbDraw(); }
-  toast(cut ? 'Cortado: abre otra escena y pega con Ctrl+V o «Pegar»' : 'Copiado: pégalo con Ctrl+V o «Pegar», aquí o en otra escena');
+  if (cut) mbDelete(MB.ids);
+  toast(cut ? 'Cortado: abre otro tablero y pega con Ctrl+V o «Pegar»' : 'Copiado: pégalo con Ctrl+V o «Pegar», aquí o en otro tablero');
   return c;
 }
 async function mbPasteClip(c = mbClipGet()) {
@@ -2333,22 +3031,25 @@ async function mbPasteClip(c = mbClipGet()) {
   // imágenes que vienen de otro guion de la nube: se suben a este para que las vean los socios
   if (P.cloud && c.pid !== P.id && (CL.editing || mbLive()))
     for (const x of c.items) if (x.img) { const d = await imgGet(x.img); if (d) await cloudPutImg(P.id, x.img, d).catch(() => {}); else toast('Una imagen no está en este navegador: ábrela antes en su escena y vuelve a copiarla'); }
-  const cv = mbCv();
-  const made = c.items.map(x => {
-    let off = 0; // si ya está en ese sitio (pegar en la misma escena), se corre un poco
-    while (cv.items.some(i => i.type === x.type && i.x === x.x + off && i.y === x.y + off)) off += 24;
-    const n = { ...JSON.parse(JSON.stringify(x)), id: uid(), x: x.x + off, y: x.y + off }; delete n.z; return n;
-  });
-  mbHist(); cv.items.push(...made); MB.sel = made[made.length - 1].id; save(); mbDraw();
+  const cv = mbCv(), nodes = c.items.filter(mbIsNode); if (!nodes.length) return;
+  let off = 0; // si ya está en ese sitio (pegar en el mismo tablero), se corre un poco
+  while (nodes.some(x => cv.items.some(i => i.type === x.type && i.x === x.x + off && i.y === x.y + off))) off += 24;
+  // si caería fuera de lo que se está viendo, se pega en el centro de la pantalla
+  const u = mbUnion(nodes.map(x => mbBox(x, null))), mid = mbCenterPoint(), st = $('#mbStage').getBoundingClientRect();
+  const a = mbPoint({ clientX: st.left, clientY: st.top }), b = mbPoint({ clientX: st.right, clientY: st.bottom });
+  const seen = u.x < b.x && u.x + u.w > a.x && u.y < b.y && u.y + u.h > a.y;
+  const made = mbCloneSet(c.items, seen ? off : Math.round(mid.x - u.x - u.w / 2), seen ? off : Math.round(mid.y - u.y - u.h / 2));
+  mbHist(); cv.items.push(...made); MB.ids = made.filter(mbIsNode).map(i => i.id); save(); mbDraw();
 }
 ['copy', 'cut'].forEach(ev => document.addEventListener(ev, e => {
-  if (!P || UI.view !== 'moodboard' || !$('#mbBoard') || MB.editing || !mbFind(MB.sel)) return;
+  if (!P || UI.view !== 'moodboard' || !$('#mbBoard') || MB.editing || !$('#lightbox').hidden || !mbSelItems().some(mbIsNode)) return;
   if (e.target.closest?.('input,textarea,select,[contenteditable="true"],[contenteditable="plaintext-only"]') || String(getSelection())) return;
   const c = mbCopy(ev === 'cut'); if (!c) return;
   e.preventDefault(); e.clipboardData.setData('text/plain', MB_MARK + c.t);
 }));
 document.addEventListener('paste', e => {
   if (!P || UI.view !== 'moodboard' || !$('#mbBoard') || MB.editing || e.target.closest?.('input,textarea')) return;
+  if (bodyRO()) return roWarn();
   const mark = e.clipboardData?.getData('text/plain') || '';
   if (mark.startsWith(MB_MARK)) {
     e.preventDefault(); const c = mbClipGet();
@@ -2366,24 +3067,68 @@ document.addEventListener('paste', e => {
   if (text && text.split(/\s+/).every(w => normUrl(w) && /[./]/.test(w))) { e.preventDefault(); return mbAddLinks(urlsIn(text)); }
   if (text) { e.preventDefault(); const c = mbCenterPoint(); mbAdd({ id: uid(), type: 'text', text: text.slice(0, 600), x: Math.round(c.x - 160), y: Math.round(c.y - 20), w: 320, h: 40, rot: 0, font: 'sans', size: 20, color: '#2b2b2b', align: 'left' }); }
 });
-$('#lightbox').addEventListener('click', e => {
-  const lb = $('#lightbox');
-  if (e.target.closest('a')) return;
-  // clic en la imagen: zoom a tamaño real (y vuelta); clic fuera o ×: cerrar
-  if (e.target.matches('.lb-img') && !e.target.closest('.lb-x')) {
-    const im = e.target, r = im.getBoundingClientRect(), fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
-    lb.classList.toggle('zoom');
-    if (lb.classList.contains('zoom')) { lb.scrollLeft = im.offsetWidth * fx - innerWidth / 2; lb.scrollTop = im.offsetHeight * fy - innerHeight / 2; }
-    return;
-  }
-  lb.hidden = true; lb.innerHTML = ''; lb.classList.remove('zoom');
-});
-// ver en grande las imágenes de referencia (planos, plan de rodaje, lista completa)
+/* ---------- Ver en grande: zoom a la rueda o con pellizco, arrastrar y doble clic ---------- */
+const LV = { on: false, x: 0, y: 0, s: 1, fit: 1, pts: new Map(), moved: false };
+function lvApply() {
+  const im = $('#lightbox .lb-img'); if (!im) return;
+  im.style.transform = `translate(${LV.x}px,${LV.y}px) scale(${LV.s})`;
+  const p = $('#lbPct'); if (p) p.textContent = Math.round(LV.s * 100) + ' %';
+}
+// la imagen queda centrada mientras sea más pequeña que la pantalla
+function lvClamp() {
+  const im = $('#lightbox .lb-img'); if (!im?.naturalWidth) return;
+  const w = im.naturalWidth * LV.s, h = im.naturalHeight * LV.s;
+  LV.x = w <= innerWidth ? (innerWidth - w) / 2 : Math.min(0, Math.max(innerWidth - w, LV.x));
+  LV.y = h <= innerHeight ? (innerHeight - h) / 2 : Math.min(0, Math.max(innerHeight - h, LV.y));
+}
+function lvZoom(s, cx = innerWidth / 2, cy = innerHeight / 2) {
+  s = Math.max(LV.fit / 2, Math.min(8, s));
+  LV.x = cx - (cx - LV.x) * s / LV.s; LV.y = cy - (cy - LV.y) * s / LV.s; LV.s = s; lvClamp(); lvApply();
+}
+function lvFit() {
+  const im = $('#lightbox .lb-img'); if (!im?.naturalWidth) return;
+  LV.fit = Math.min(1, (innerWidth - 48) / im.naturalWidth, (innerHeight - 110) / im.naturalHeight);
+  LV.s = LV.fit; lvClamp(); lvApply();
+}
+function lvClose() { const lb = $('#lightbox'); LV.on = false; LV.pts.clear(); lb.hidden = true; lb.innerHTML = ''; lb.classList.remove('viewer'); }
 function openImage(src) {
   if (!src) return;
-  const lb = $('#lightbox'); lb.classList.remove('zoom');
-  lb.innerHTML = `<img class="lb-img" src="${src}" alt="" title="Clic para ampliar"><button class="lb-x" title="Cerrar (Esc)">×</button>`; lb.hidden = false;
+  const lb = $('#lightbox'); lb.classList.add('viewer'); LV.on = true; LV.pts.clear();
+  lb.innerHTML = `<img class="lb-img" alt="" draggable="false" title="Rueda: zoom · arrastra para moverte · doble clic: 100 % o ajustar">
+    <div class="lb-bar"><button data-lv="out" title="Alejar (−)">−</button><span id="lbPct"></span><button data-lv="in" title="Acercar (+)">+</button><button data-lv="fit" title="Ajustar (0)">Ajustar</button><button data-lv="one">100 %</button></div>
+    <button class="lb-x" title="Cerrar (Esc)">×</button>`;
+  const im = lb.querySelector('.lb-img'); im.onload = lvFit; im.src = src; lb.hidden = false;
 }
+{
+  const lb = $('#lightbox');
+  lb.addEventListener('click', e => {
+    if (e.target.closest('a')) return;
+    if (!LV.on) { lb.hidden = true; lb.innerHTML = ''; return; }
+    const b = e.target.closest('[data-lv]')?.dataset.lv;
+    if (b) return b === 'fit' ? lvFit() : lvZoom(b === 'one' ? 1 : LV.s * (b === 'in' ? 1.3 : 1 / 1.3));
+    if (e.target.closest('.lb-x') || (!e.target.closest('.lb-img, .lb-bar') && !LV.moved)) lvClose();
+  });
+  lb.addEventListener('dblclick', e => { if (!LV.on || !e.target.closest('.lb-img')) return; if (LV.s > LV.fit * 1.05) lvFit(); else lvZoom(LV.fit < .95 ? 1 : 2, e.clientX, e.clientY); });
+  lb.addEventListener('wheel', e => { if (!LV.on) return; e.preventDefault(); const dy = e.deltaY * (e.deltaMode === 1 ? 32 : 1); lvZoom(LV.s * Math.exp(-Math.max(-60, Math.min(60, dy)) * .004), e.clientX, e.clientY); }, { passive: false });
+  lb.addEventListener('pointerdown', e => { if (!LV.on || e.target.closest('button, .lb-bar')) return; e.preventDefault(); LV.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (LV.pts.size === 1) LV.moved = false; });
+  window.addEventListener('pointermove', e => {
+    const p = LV.pts.get(e.pointerId); if (!p) return;
+    const before = [...LV.pts.values()].map(q => ({ ...q }));
+    if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 0) LV.moved = true;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (LV.pts.size === 1) { LV.x += dx; LV.y += dy; lvClamp(); return lvApply(); }
+    const [a, b] = [...LV.pts.values()], d0 = Math.hypot(before[0].x - before[1].x, before[0].y - before[1].y) || 1;
+    lvZoom(LV.s * Math.hypot(a.x - b.x, a.y - b.y) / d0, (a.x + b.x) / 2, (a.y + b.y) / 2);
+  });
+  ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, e => LV.pts.delete(e.pointerId)));
+  window.addEventListener('resize', () => { if (LV.on) lvFit(); });
+  document.addEventListener('keydown', e => {
+    if (!LV.on || lb.hidden) return;
+    if (e.key === '+' || e.key === '=') lvZoom(LV.s * 1.3); else if (e.key === '-') lvZoom(LV.s / 1.3); else if (e.key === '0') lvFit(); else if (e.key === '1') lvZoom(1); else if (e.key === 'Escape') lvClose(); else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+}
+// ver en grande las imágenes de referencia (planos, plan de rodaje, lista completa)
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-view], .thumb img[data-img], .ss-th img[data-img], .pr-thumb');
   if (!t || e.target.closest('#mbBoard, [data-pick]')) return;
@@ -2441,21 +3186,24 @@ async function mbExportPng() {
   mbStopEdit(); toast('Preparando la imagen…');
   const c = await mbRenderCanvas(mbCv(), $('#mbBoard'), 2);
   const sc = getScenes().find(x => x.id === MB.sid);
-  c.toBlob(b => { download(`${slug(P.title)}-moodboard${sc ? '-escena-' + sc.num : ''}.png`, b, 'image/png'); toast('Imagen descargada'); }, 'image/png');
+  const tb = mbReg().find(x => x.id === MB.sid);
+  c.toBlob(b => { download(`${slug(P.title)}-moodboard${sc ? '-escena-' + sc.num : tb ? '-' + slug(mbPath(tb.id)) : ''}.png`, b, 'image/png'); toast('Imagen descargada'); }, 'image/png');
 }
 async function mbRenderCanvas(cv, board, S = 2) {
   await document.fonts.ready;
-  const c = document.createElement('canvas'); c.width = MB_W * S; c.height = MB_H * S;
-  const g = c.getContext('2d'); g.scale(S, S);
-  g.fillStyle = MB_BGS[cv.bg]?.c || '#fff'; g.fillRect(0, 0, MB_W, MB_H);
-  if (cv.bg === 'paper' || cv.bg === 'kraft') for (let i = 0; i < 14000; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .05})`; g.fillRect(Math.random() * MB_W, Math.random() * MB_H, 1.3, 1.3); }
+  const R = mbRegion(cv.items.filter(i => i.type !== 'slot'), board); S = Math.min(S, 6000 / Math.max(R.w, R.h));
+  const c = document.createElement('canvas'); c.width = Math.round(R.w * S); c.height = Math.round(R.h * S);
+  const g = c.getContext('2d'); g.scale(S, S); g.translate(-R.x, -R.y);
+  g.fillStyle = MB_BGS[cv.bg]?.c || '#fff'; g.fillRect(R.x, R.y, R.w, R.h);
+  const grain = Math.min(60000, Math.round(R.w * R.h / 100));
+  if (cv.bg === 'paper' || cv.bg === 'kraft') for (let i = 0; i < grain; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .05})`; g.fillRect(R.x + Math.random() * R.w, R.y + Math.random() * R.h, 1.3, 1.3); }
   const ims = {};
   for (const it of cv.items) if (it.type === 'img' && it.img && !ims[it.img]) { try { ims[it.img] = await loadImgEl(await imgGet(it.img)); } catch { } }
   // miniaturas de enlaces: solo si la web lo permite (si no, la tarjeta sale sin imagen)
   const remote = src => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.referrerPolicy = 'no-referrer'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; setTimeout(() => res(null), 8000); });
   for (const it of cv.items) if (it.type === 'link' && it.thumb && it.mode !== 'compact' && !ims['L' + it.id]) ims['L' + it.id] = await remote(it.thumb);
   for (const it of cv.items) {
-    if (it.type === 'slot') continue; // los huecos vacíos no salen en la imagen
+    if (it.type === 'slot' || it.type === 'conn') continue; // los huecos vacíos no salen en la imagen
     const el = board?.querySelector(`[data-id="${it.id}"]`);
     const h = it.type === 'text' ? (el?.offsetHeight || it.h || 40) : it.h;
     g.save(); g.translate(it.x + it.w / 2, it.y + h / 2); g.rotate((it.rot || 0) * Math.PI / 180); g.translate(-it.w / 2, -h / 2);
@@ -2479,6 +3227,14 @@ async function mbRenderCanvas(cv, board, S = 2) {
       g.save(); g.beginPath(); g.rect(0, 0, it.w, h); g.clip(); drawTextBlock(g, it, 14, 14, it.w - 28); g.restore();
     } else if (it.type === 'text') drawTextBlock(g, it, 0, 0, it.w);
     else if (it.type === 'link') drawLinkCard(g, it, h, ims['L' + it.id]);
+    g.restore();
+  }
+  const boxOf = id => { const i = cv.items.find(x => x.id === id); return i && i.type !== 'conn' && i.type !== 'slot' ? mbBox(i, board) : null; };
+  for (const k of cv.items.filter(i => i.type === 'conn')) {
+    const q = mbConnGeom(k, boxOf); if (!q) continue;
+    g.save(); g.strokeStyle = g.fillStyle = mbConnColor(k, cv.bg); g.lineWidth = 3; g.lineCap = 'round'; if (k.dash) g.setLineDash([10, 8]);
+    g.beginPath(); g.moveTo(q.p0.x, q.p0.y); if (k.curve !== false) g.bezierCurveTo(q.c0.x, q.c0.y, q.c1.x, q.c1.y, q.p1.x, q.p1.y); else g.lineTo(q.p1.x, q.p1.y); g.stroke();
+    q.heads.forEach(h => { g.beginPath(); h.forEach((pt, i) => i ? g.lineTo(pt.x, pt.y) : g.moveTo(pt.x, pt.y)); g.closePath(); g.fill(); });
     g.restore();
   }
   return c;
@@ -2855,7 +3611,7 @@ async function mbLiveLoad() {
 async function mbReload() {
   if (MBL.t) { clearTimeout(MBL.t); await mbSync(); }
   await mbLiveLoad();
-  if (UI.view === 'moodboard' && $('#mbBoard') && !MB.editing && !MB.drag) { if (!mbFind(MB.sel)) MB.sel = null; mbDraw(); }
+  if (UI.view === 'moodboard' && $('#mbBoard') && !MB.editing && !MB.drag) { mbSide(); mbDraw(); }
 }
 function mbLiveReset() {
   clearTimeout(MBL.t); clearTimeout(MBL.wt);
@@ -2900,12 +3656,12 @@ function mbRemote(r) {
   clearTimeout(MBL.wt); MBL.wt = setTimeout(() => { try { if (P) writeProject(P); } catch { } }, 1500);
   if (r.id === '_board') {
     cv.bg = r.deleted ? 'paper' : r.data?.bg || 'paper';
-    if (here) { $('#mbBoard').className = `mb-board bg-${cv.bg}`; const s = $('[data-mbsel="bg"]'); if (s) s.value = cv.bg; }
+    if (here) { mbSetBg(cv.bg); mbDrawConns(); const s = $('[data-mbsel="bg"]'); if (s) s.value = cv.bg; }
     return;
   }
   if (MB.sid === r.sid) MB.remote.add(r.id);
   const i = cv.items.findIndex(x => x.id === r.id);
-  if (r.deleted) { if (i >= 0) cv.items.splice(i, 1); if (MB.sel === r.id && MB.sid === r.sid) MB.sel = null; }
+  if (r.deleted) { if (i >= 0) cv.items.splice(i, 1); if (MB.sid === r.sid && MB.ids.includes(r.id)) MB.ids = MB.ids.filter(x => x !== r.id); }
   else if (i >= 0) {
     const it = cv.items[i], txt = it.text;
     for (const key of Object.keys(it)) delete it[key];
@@ -2913,20 +3669,25 @@ function mbRemote(r) {
     if (MB.editing === r.id) it.text = txt; // lo que estoy escribiendo no se pisa
   } else cv.items.push(r.data);
   cv.items.sort(byZ); mbZ(cv.items);
+  if (r.sid === MB_REG && UI.view === 'moodboard' && $('#mbBoard')) {
+    // lista de tableros: si borraron el que estoy viendo, vuelvo al general
+    if (!mbNames().has(MB.sid) && r.deleted && MB.sid === r.id) { UI.sid = 'general'; renderMoodboard(); toast('Un socio borró el tablero que estabas viendo'); }
+    else mbSide();
+  }
   if (here) mbLiveDraw(r.id);
 }
 function mbLiveDraw(id) {
   const board = $('#mbBoard'); if (!board) return;
   const cv = mbCv(), it = cv.items.find(x => x.id === id), el = board.querySelector(`.mb-item[data-id="${id}"]`);
-  if (!it) { el?.remove(); if (!cv.items.length && !MB.editing) mbDraw(); else { if (!document.activeElement?.closest?.('#mbCtx')) mbCtx(); mbSyncSel(); } return; }
+  if (!it || it.type === 'conn') { el?.remove(); if (!cv.items.length && !MB.editing) mbDraw(); else { board.querySelector('.mb-empty')?.remove(); if (!document.activeElement?.closest?.('#mbCtx')) mbCtx(); mbSyncSel(); mbDrawConns(); } return; }
   if (MB.editing === id) { if (el) mbPlace(el, it); return; }
   const t = document.createElement('template'); t.innerHTML = mbItemHTML(it); const n = t.content.firstChild;
   el?.remove(); board.querySelector('.mb-empty')?.remove();
-  const next = cv.items[cv.items.indexOf(it) + 1], nel = next && board.querySelector(`.mb-item[data-id="${next.id}"]`);
-  board.insertBefore(n, nel || $('#mbSel'));
+  const nel = cv.items.slice(cv.items.indexOf(it) + 1).map(x => board.querySelector(`.mb-item[data-id="${x.id}"]`)).find(Boolean);
+  board.insertBefore(n, nel || $('#mbConns'));
   hydrate(n);
   if (MB.sel === id && !document.activeElement?.closest?.('#mbCtx')) mbCtx();
-  mbSyncSel();
+  mbSyncSel(); mbDrawConns();
 }
 
 /* arrastre en directo */
@@ -2938,10 +3699,11 @@ function throttle(fn, ms) {
     else if (!t) t = setTimeout(() => { t = null; last = Date.now(); fn(...args); }, ms - (now - last));
   };
 }
-const mbSendMove = throttle(it => {
+const mbSendMove = throttle(list => {
   if (!mbLive() || !CL.chan) return;
-  CL.chan.send({ type: 'broadcast', event: 'mv', payload: { sid: MB.sid, id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, rot: it.rot || 0 } });
-}, 50);
+  // al mover muchos a la vez no se transmite el arrastre: llegan al soltar
+  if (list.length <= 6) list.forEach(it => CL.chan.send({ type: 'broadcast', event: 'mv', payload: { sid: MB.sid, id: it.id, x: it.x, y: it.y, w: it.w, h: it.h, rot: it.rot || 0 } }));
+}, 70);
 function mbRemoteMove(m) {
   if (!m || !P?.canvas?.[m.sid]) return;
   const it = P.canvas[m.sid].items.find(x => x.id === m.id); if (!it || MB.drag === it.id) return;
@@ -3113,7 +3875,7 @@ function cmtGo(c) {
   const show = () => {
     if (c.block) { const el = $(`#ed [data-id="${c.block}"]`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } }
   };
-  if (c.sid && getScenes().some(s => s.id === c.sid)) UI.sid = c.sid;
+  if (c.sid && (getScenes().some(s => s.id === c.sid) || mbReg().some(b => b.id === c.sid))) UI.sid = c.sid;
   if (c.view && c.view !== UI.view) { go(c.view); setTimeout(show, 120); } else { if (c.view !== 'guion') rerender(); show(); }
 }
 $('#cmt').addEventListener('click', async e => {
