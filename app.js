@@ -2,7 +2,7 @@
    Todo se guarda en este navegador (localStorage + IndexedDB para imágenes).
    Sin servidor, sin dependencias. */
 'use strict';
-const APP_V = '202611291727';
+const APP_V = '202612031441';
 
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -176,10 +176,8 @@ function getScenes() {
     cur.blocks.push(b); cur.lines += blockLines(b);
     if (b.t === 'character') { const n = cleanChar(b.x); if (n) cur.chars.add(n); }
   }
-  let shotBase = 0; // los planos se numeran seguidos en todo el guion: 1, 2, 3…
   out.forEach((s, i) => {
     s.num = i + 1; Object.assign(s, parseHeading(s.heading));
-    s.base = shotBase; shotBase += P.scenes[s.id]?.shots?.length || 0;
     s.eighths = Math.max(1, Math.round(s.lines / LINES_PER_PAGE * 8)); s.chars = [...s.chars];
   });
   return out;
@@ -907,13 +905,13 @@ function prRodaje(scenes) {
   const sceneTable = ids => `<table class="pr-table"><thead><tr><th>Esc.</th><th>I/E</th><th>Locación</th><th>Momento</th><th>Pág.</th><th>Personajes</th><th>Planos</th></tr></thead><tbody>
     ${ids.map(id => byId[id]).filter(Boolean).map(s => `<tr><td class="pr-strip ${stripClass(s)}"><b>${s.num}</b></td><td>${s.ie || '—'}</td><td>${esc(s.loc)}</td><td>${esc(s.time) || '—'}</td><td>${fmtE(s.eighths)}</td><td>${esc(s.chars.join(', '))}</td>
       <td>${meta(s.id).shots.map((sh, i) => shotLine(s, sh, i)).join('')}</td></tr>`).join('')}</tbody></table>`;
-  const sceneCell = s => `<b>Esc. ${s.num}</b> ${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}${sceneElements(s).map(x => `<div class="pr-el"><b>${x.l}:</b> ${esc(x.v.join(', '))}</div>`).join('')}${P.scenes[s.id]?.notes ? `<div class="pr-el"><b>Notas:</b> ${esc(P.scenes[s.id].notes)}</div>` : ''}`;
+  const sceneCell = s => `${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}${sceneElements(s).map(x => `<div class="pr-el"><b>${x.l}:</b> ${esc(x.v.join(', '))}</div>`).join('')}${P.scenes[s.id]?.notes ? `<div class="pr-el"><b>Notas:</b> ${esc(P.scenes[s.id].notes)}</div>` : ''}`;
   const shotTable = x => {
     const seen = new Set(); // los detalles de la escena salen una vez por día
-    const info = s => { if (seen.has(s.id)) return `<b>Esc. ${s.num}</b> ${esc(sceneMoment(s))}`; seen.add(s.id); return sceneCell(s); };
-    return `<table class="pr-table"><thead><tr><th>Plano</th><th>Tipo</th><th>Descripción</th><th>Escena</th><th>Ref.</th></tr></thead><tbody>
-    ${x.shots.map(id => { const { s, sh, i } = L.all.get(id); return `<tr><td class="pr-strip ${stripClass(s)}"><b>${shotCode(s, i)}</b></td><td>${esc(sh.size)}<div class="pr-el">${esc(shotTech(sh).join(' · '))}</div></td><td>${esc(sh.desc)}${sceneParts(s, sh).map(p => `<div class="pr-q">«${esc(p.q)}»</div>`).join('')}</td><td>${info(s)}</td><td>${sh.img ? `<img class="pr-thumb" data-img="${sh.img}" alt="">` : ''}</td></tr>`; }).join('')}
-    ${x.bare.map(id => byId[id]).map(s => `<tr><td class="pr-strip ${stripClass(s)}">—</td><td></td><td>Sin planos</td><td>${sceneCell(s)}</td><td></td></tr>`).join('')}</tbody></table>`;
+    const info = s => { if (seen.has(s.id)) return esc(sceneMoment(s)); seen.add(s.id); return sceneCell(s); };
+    return `<table class="pr-table"><thead><tr><th>Escena</th><th>Plano</th><th>Tipo</th><th>Descripción</th><th>Locación y detalles</th><th>Ref.</th></tr></thead><tbody>
+    ${x.shots.map(id => { const { s, sh, i } = L.all.get(id); return `<tr><td class="pr-strip ${stripClass(s)}"><b class="pr-scn">${s.num}</b></td><td>${shotCode(s, i)}</td><td>${esc(sh.size)}<div class="pr-el">${esc(shotTech(sh).join(' · '))}</div></td><td>${esc(sh.desc)}${sceneParts(s, sh).map(p => `<div class="pr-q">«${esc(p.q)}»</div>`).join('')}</td><td>${info(s)}</td><td>${sh.img ? `<img class="pr-thumb" data-img="${sh.img}" alt="">` : ''}</td></tr>`; }).join('')}
+    ${x.bare.map(id => byId[id]).map(s => `<tr><td class="pr-strip ${stripClass(s)}"><b class="pr-scn">${s.num}</b></td><td>—</td><td></td><td>Sin planos</td><td>${sceneCell(s)}</td><td></td></tr>`).join('')}</tbody></table>`;
   };
   const has = x => byShot ? x.shots.length + x.bare.length : x.scenes.length;
   const sum = x => byShot ? `${x.shots.length} planos` : `${x.scenes.length} esc. · ${fmtE(x.scenes.reduce((a, id) => a + (byId[id]?.eighths || 0), 0))} pág.`;
@@ -975,7 +973,7 @@ async function exportZip(secs, withJson) {
     const rows = [['Plano', 'Escena', 'Encabezado', 'Tamaño', 'Lente', 'Movimiento', 'Descripción', 'Partes del guion', 'Duración (s)', 'Imagen']];
     for (const s of scenes) for (const [i, sh] of meta(s.id).shots.entries()) {
       let file = '';
-      if (sh.img) { const d = await imgGet(sh.img); if (d) { file = `planos/${shotCode(s, i)}.${extOf(d)}`; z.file(file, dataPart(d), { base64: true }); } }
+      if (sh.img) { const d = await imgGet(sh.img); if (d) { file = `planos/escena-${s.num}-plano-${shotCode(s, i)}.${extOf(d)}`; z.file(file, dataPart(d), { base64: true }); } }
       rows.push([shotCode(s, i), s.num, s.heading, sh.size, sh.lens, sh.move, sh.desc, shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b]))).map(p => p.q).join(' … '), sh.dur ? nf(sh.dur) : '', file]);
     }
     z.file('planos.csv', csv(rows));
@@ -1450,7 +1448,7 @@ function bdToBudget(cats) {
 }
 
 /* ================= PLANOS ================= */
-const shotCode = (s, i) => String(s.base + i + 1);
+const shotCode = (s, i) => String(i + 1); // cada escena empieza en el plano 1
 function renderPlanos() {
   const scenes = getScenes(); ensureSid(scenes);
   const s = scenes.find(x => x.id === UI.sid);
@@ -1459,7 +1457,7 @@ function renderPlanos() {
     const all = scenes.flatMap(sc => (meta(sc.id).shots).map((sh, i) => ({ sc, sh, i })));
     const dur = all.reduce((a, x) => a + num(x.sh.dur), 0);
     body = all.length ? `<div class="shots-wrap"><table class="shots"><thead><tr><th>Plano</th><th>Escena</th><th>Tamaño</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur.</th><th>Ref.</th></tr></thead><tbody>
-      ${all.map(({ sc, sh, i }) => `<tr><td>${shotCode(sc, i)}</td><td class="muted" style="font-family:var(--mono);font-size:12px">${esc(sc.loc)}</td><td>${esc(sh.size)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<div class="thumb"><img data-img="${sh.img}" alt=""></div>` : ''}</td></tr>`).join('')}
+      ${all.map(({ sc, sh, i }) => `<tr><td>${shotCode(sc, i)}</td><td class="muted" style="font-family:var(--mono);font-size:12px"><b>${sc.num}</b> · ${esc(sc.loc)}</td><td>${esc(sh.size)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<div class="thumb"><img data-img="${sh.img}" alt=""></div>` : ''}</td></tr>`).join('')}
       </tbody></table></div><div class="tot"><span><b>${all.length}</b> planos</span><span><b>${fmtDur(dur)}</b> en pantalla</span></div>` : '<p class="muted">Aún no hay planos.</p>';
   } else if (!s) body = `<p class="muted">Escribe al menos una escena en la pestaña Guion.</p>`;
   else {
@@ -1594,7 +1592,7 @@ function showShotPop() {
     parts.forEach(p => { if (!sh.parts.some(o => o.b === p.b && o.s === p.s && o.e === p.e)) sh.parts.push(p); });
     if (!sh.desc) sh.desc = q.length <= 140 ? q : q.slice(0, 137) + '…';
     hideTagpop(); getSelection().removeAllRanges(); save(); keepScroll(renderPlanos);
-    toast(`Asignado a ${shotCode(sc, +i)}`);
+    toast(`Asignado al plano ${shotCode(sc, +i)}`);
   };
 }
 const fmtDur = s => { s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; };
@@ -1722,12 +1720,12 @@ function renderRodaje() {
   const shotStrip = (id, cur, k, n) => {
     const { s, sh, i } = L.all.get(id), open = openDet.has(id), els = sceneElements(s), notes = P.scenes[s.id]?.notes;
     return `<div class="strip pstrip ${stripClass(s)}" draggable="${!isRO()}" data-kind="shot" data-id="${id}">
-      <span class="grip">⋮⋮</span><span class="n" title="Plano ${shotCode(s, i)}">${shotCode(s, i)}</span>
+      <span class="grip">⋮⋮</span><span class="n" title="Escena ${s.num}"><small>ESC.</small>${s.num}</span>
       <div class="ps-main">
-        <div class="ps-top"><b>${esc(sh.size) || 'Plano'}</b>${shotTech(sh).map(x => `<span class="ps-tag">${esc(x)}</span>`).join('')}</div>
+        <div class="ps-top"><b>Plano ${shotCode(s, i)}${sh.size ? ' · ' + esc(sh.size) : ''}</b>${shotTech(sh).map(x => `<span class="ps-tag">${esc(x)}</span>`).join('')}</div>
         <div class="ps-desc">${esc(sh.desc) || '<span class="muted">Sin descripción</span>'}</div>
         ${sceneParts(s, sh).map(p => `<i class="ps-q">«${esc(p.q)}»</i>`).join('')}
-        <div class="ps-scene" title="${esc(s.heading)}"><b>Escena ${s.num}</b> · ${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}</div>
+        <div class="ps-scene" title="${esc(s.heading)}">${esc([s.ie, sceneMoment(s)].filter(Boolean).join(' · '))}</div>
         ${els.length ? `<div class="ps-els">${els.map(x => `<span style="--c:${x.c}"><b>${x.l}:</b> ${esc(x.v.join(', '))}</span>`).join('')}</div>` : ''}
         ${notes ? `<div class="ps-notes">${esc(notes)}</div>` : ''}
       </div>
@@ -1896,7 +1894,7 @@ async function exportShootXlsx(asBytes) {
     ...rows.map((r, k) => {
       const n = 6 + k, base = 6 + (r.group < 0 ? 0 : 1 + r.group % XL_DAY.length) * 3;
       const lines = Math.max(1, ...r.c.map((v, i) => Math.ceil(String(v ?? '').length / WIDTH[i])));
-      return row(n, r.c.map((v, i) => cell(col(i) + n, v, base + (i === 3 ? 2 : i === 1 ? 1 : 0))).join('') + [6, 7, 8, 9].map(i => cell(col(i) + n, '', 5)).join(''), Math.max(32, lines * 13 + 6));
+      return row(n, r.c.map((v, i) => cell(col(i) + n, v, base + (i === 1 ? 2 : i === 3 ? 1 : 0))).join('') + [6, 7, 8, 9].map(i => cell(col(i) + n, '', 5)).join(''), Math.max(32, lines * 13 + 6));
     })];
   const last = 5 + rows.length;
   const sheet = `${head}<worksheet xmlns="${NS}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:J${last}"/>
