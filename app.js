@@ -2,7 +2,7 @@
    Todo se guarda en este navegador (localStorage + IndexedDB para imágenes).
    Sin servidor, sin dependencias. */
 'use strict';
-const APP_V = '202612032005';
+const APP_V = '202612032357';
 
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -50,6 +50,7 @@ const BD_CATS = [
   ['animals', 'Animales', '#9bd149'], ['sound', 'Sonido y música', '#f0d146'], ['equip', 'Equipo especial', '#8b9bb4']
 ];
 const SIZES = ['Gran plano general', 'Plano general', 'Plano conjunto', 'Plano americano', 'Plano medio', 'Plano medio corto', 'Primer plano', 'Primerísimo primer plano', 'Plano detalle', 'Insert', 'POV', 'Sobre el hombro', 'Cenital'];
+const ANGLES = ['A la altura de los ojos', 'Picado', 'Contrapicado', 'Cenital', 'Nadir', 'Holandés (inclinado)', 'A ras de suelo', 'Frontal', 'Tres cuartos', 'Perfil', 'De espaldas', 'Sobre el hombro', 'Subjetivo (POV)'];
 const MOVES = ['Fijo', 'Paneo', 'Tilt', 'Cámara en mano', 'Gimbal / steadicam', 'Dolly / travelling', 'Dolly in', 'Dolly out', 'Seguimiento', 'Grúa', 'Dron', 'Zoom', 'Rampa de velocidad'];
 const DEFAULT_DEPTS = ['Desarrollo y guion', 'Producción', 'Dirección', 'Talento / reparto', 'Cámara', 'Luces y grip', 'Sonido', 'Arte y escenografía', 'Vestuario y maquillaje', 'Locaciones', 'Transporte', 'Alimentación', 'Posproducción', 'Música y derechos', 'Seguros y permisos'];
 const CURRENCIES = { COP: 'es-CO', USD: 'en-US', EUR: 'es-ES', MXN: 'es-MX' };
@@ -70,6 +71,7 @@ function setSaved(txt, bad) { const s = $('#saveState'); if (s) { s.textContent 
 function persist() {
   saveTimer = null; if (!P) return;
   P.updated = Date.now();
+  autoVersion(localStorage.getItem(PKEY(P.id)), P);
   try { writeProject(P); if (!P.cloud || needPush) setSaved(P.cloud ? 'Guardado' : 'Guardado en este navegador'); if (needPush) { needPush = false; cloudAfterSave(); } }
   catch (e) { setSaved('No se pudo guardar', true); toast('No se pudo guardar: el navegador está lleno. Exporta un respaldo.'); }
 }
@@ -629,7 +631,7 @@ function toFDX() {
 }
 
 /* ================= Router ================= */
-const VIEWS = { guion: renderGuion, desglose: renderDesglose, planos: renderPlanos, rodaje: renderRodaje, presupuesto: renderPresupuesto, moodboard: renderMoodboard };
+const VIEWS = { guion: renderGuion, escaleta: renderEscaleta, dialogos: renderDialogos, desglose: renderDesglose, planos: renderPlanos, rodaje: renderRodaje, presupuesto: renderPresupuesto, moodboard: renderMoodboard };
 const UI = { view: 'guion', sid: null, bdAll: false, shotsAll: false };
 function go(view) { if (P) location.hash = `#/p/${P.id}/${view}`; }
 function route() {
@@ -668,7 +670,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { syn
 
 /* ================= Inicio ================= */
 function renderHome() {
-  const list = loadIndex().filter(x => !x.cloud);
+  const list = loadIndex().filter(x => !x.cloud && inFolder(x.id));
   setTimeout(cloudHome, 0);
   app.innerHTML = `<div class="home">
     <div class="hero">
@@ -680,31 +682,39 @@ function renderHome() {
         <button class="btn ghost" data-home="sample">Abrir un guion de ejemplo</button>
       </div>
     </div>
+    <div class="soon"><div><b>Guiones para redes sociales</b><span>Reels, TikTok y anuncios, en una página aparte.</span></div><em>Próximamente</em></div>
     <div class="feat">
       <div><b>Guion</b><span>Formato automático, Enter y Tab como en Final Draft</span></div>
       <div><b>Desglose</b><span>Reparto, utilería, vestuario… seleccionando texto</span></div>
-      <div><b>Planos</b><span>Tamaño, lente, movimiento y referencia</span></div>
+      <div><b>Planos</b><span>Tipo, angulación, lente, movimiento y referencia</span></div>
       <div><b>Plan de rodaje</b><span>Por planos o por escenas, arrastra a cada día</span></div>
       <div><b>Presupuesto</b><span>Previsto contra real por departamento</span></div>
       <div><b>Moodboard</b><span>Referencias de Flow, Higgsfield o Pinterest</span></div>
     </div>
-    <div class="row"><h2 style="margin:0;font-size:18px">En la nube (equipo)</h2><span class="muted" id="cloudCount"></span></div>
-    <div id="cloudBox" style="margin-bottom:30px"><p class="muted">Conectando…</p></div>
-    <div class="row"><h2 style="margin:0;font-size:18px">Guiones en este navegador</h2><span class="muted">${list.length}</span></div>
+    ${folderBar()}
+    <section class="hsec cloud">
+      <div class="hsec-h"><span class="hsec-i">☁</span><div><h2>En la nube <span class="muted" id="cloudCount"></span></h2><p>Guardados en internet · los ve tu equipo</p></div></div>
+      <div id="cloudBox"><p class="muted">Conectando…</p></div>
+    </section>
+    <section class="hsec local">
+      <div class="hsec-h"><span class="hsec-i">💻</span><div><h2>Solo en este equipo <span class="muted">${list.length}</span></h2><p>Guardados en este navegador · nadie más los ve</p></div></div>
     <div class="plist">${list.map(p => `
-      <div class="pcard" data-open="${p.id}">
+      <div class="pcard" data-open="${p.id}" draggable="true">
+        <span class="badge">Local</span>
         <h3>${esc(p.title)}</h3>
         <div class="meta">Editado ${fmtDate(p.updated)}</div>
+        ${folderSelect(p.id)}
         <div class="acts">
           <button class="btn sm" data-up="${p.id}" hidden>Subir a la nube</button>
           <button class="btn sm" data-dup="${p.id}">Duplicar</button>
           <button class="btn sm danger" data-del="${p.id}">Borrar</button>
         </div>
-      </div>`).join('') || '<p class="muted">Todavía no hay guiones. Crea uno nuevo o importa uno.</p>'}
+      </div>`).join('') || `<p class="muted">${UI.folder && UI.folder !== 'all' ? 'No hay guiones de este equipo en esta carpeta.' : 'Todavía no hay guiones. Crea uno nuevo o importa uno.'}</p>`}
     </div>
+    </section>
     <div class="note" id="dropHome"><b>Importar:</b> PDF, Word (.docx), Final Draft (.fdx), Fountain, .txt o un respaldo .json. Puedes arrastrar el archivo aquí.<br>
       ¿Está en <b>Google Docs</b>? Ábrelo y ve a <b>Archivo › Descargar › Microsoft Word (.docx)</b> o <b>PDF</b>, y luego impórtalo.</div>
-    <div class="note"><b>Dónde se guarda:</b> los guiones de «En la nube» se guardan en internet y los ven tus socios. Los de «En este navegador» viven solo en este equipo. Para pasarlos a otra persona o guardar una copia, usa <b>Exportar › Respaldo completo (.json)</b> y súbelo a Drive; la otra persona lo abre con <b>Importar archivo</b>.</div>
+    <div class="note"><b>Dónde se guarda:</b> los guiones de «En la nube» se guardan en internet y los ven tus socios. Los de «Solo en este equipo» viven en este navegador. Para pasarlos a otra persona o guardar una copia, usa <b>Exportar › Respaldo completo (.json)</b> y súbelo a Drive; la otra persona lo abre con <b>Importar archivo</b>.</div>
     <div class="fb-box">
       <div><h2>Ayúdanos a mejorar</h2><p>Envíanos tus comentarios sobre la aplicación: qué te sirve, qué falla o qué te gustaría que tuviera.</p></div>
       <button class="btn pri" data-fb>Enviar comentarios</button>
@@ -712,22 +722,22 @@ function renderHome() {
   </div>`;
 }
 app.addEventListener('click', async e => {
-  if (P) return;
+  if (P || e.target.closest('select')) return;
   const t = e.target.closest('[data-home],[data-open],[data-dup],[data-del]'); if (!t) return;
   e.stopPropagation();
   if (t.dataset.home === 'new') {
-    const p = newProject(); writeProject(p); askPersist(); location.hash = `#/p/${p.id}/guion`;
+    const p = newProject(); writeProject(p); setFolder(p.id, UI.folder); askPersist(); location.hash = `#/p/${p.id}/guion`;
   } else if (t.dataset.home === 'import') {
     const [f] = await pickFiles('.pdf,.docx,.doc,.fountain,.fdx,.txt,.json'); if (f) importFile(f);
   } else if (t.dataset.home === 'sample') {
     const p = sampleProject(); writeProject(p); location.hash = `#/p/${p.id}/guion`;
   } else if (t.dataset.dup) {
     const src = loadProject(t.dataset.dup); if (!src) return;
-    const p = await cloneProject(src, src.title + ' (copia)'); writeProject(p); renderHome(); toast('Guion duplicado');
+    const p = await cloneProject(src, src.title + ' (copia)'); writeProject(p); setFolder(p.id, folderOf(folders(), src.id)); renderHome(); toast('Guion duplicado');
   } else if (t.dataset.del) {
     const src = loadProject(t.dataset.del);
     if (!confirm(`¿Borrar "${src?.title}" de este navegador? No se puede deshacer (salvo que tengas un respaldo .json).`)) return;
-    if (src) for (const id of imageIds(src)) imgDel(id).catch(() => {});
+    await dropProject(t.dataset.del);
     localStorage.removeItem(PKEY(t.dataset.del)); saveIndex(loadIndex().filter(x => x.id !== t.dataset.del)); renderHome();
   } else if (t.dataset.open) location.hash = `#/p/${t.dataset.open}/guion`;
 });
@@ -740,7 +750,7 @@ function imageRefs(p) {
   const refs = [];
   Object.values(p.boards || {}).forEach(arr => arr.forEach(it => it.img && refs.push(it)));
   Object.values(p.canvas || {}).forEach(cv => (cv.items || []).forEach(it => it.img && refs.push(it)));
-  Object.values(p.scenes || {}).forEach(m => (m.shots || []).forEach(s => s.img && refs.push(s)));
+  Object.values(p.scenes || {}).forEach(m => { if (m.img) refs.push(m); (m.shots || []).forEach(s => s.img && refs.push(s)); });
   return refs;
 }
 const imageIds = p => [...new Set(imageRefs(p).map(r => r.img))];
@@ -825,7 +835,8 @@ $('#menu').addEventListener('click', async e => {
   else if (a === 'json') {
     download(`${slug(P.title)}-${new Date().toISOString().slice(0, 10)}.glanx.json`, await backupJSON(), 'application/json');
     toast('Respaldo descargado: súbelo a Drive');
-  } else if (a === 'info') infoDialog();
+  } else if (a === 'versions') versionsDialog();
+  else if (a === 'info') infoDialog();
 });
 function infoDialog() {
   const d = $('#dialog');
@@ -856,11 +867,13 @@ async function backupJSON() {
 }
 
 /* ================= Exportar (todo o por secciones) ================= */
-const EXP = [['guion', 'Guion (con portada)'], ['desglose', 'Desglose'], ['planos', 'Lista de planos'], ['rodaje', 'Plan de rodaje'], ['presupuesto', 'Presupuesto'], ['moodboard', 'Moodboard']];
+const EXP = [['guion', 'Guion (con portada)'], ['escaleta', 'Escaleta'], ['desglose', 'Desglose'], ['planos', 'Lista de planos'], ['rodaje', 'Plan de rodaje'], ['presupuesto', 'Presupuesto'], ['dialogos', 'Diálogos por personaje'], ['moodboard', 'Moodboard']];
 const mbBoards = () => { const names = mbNames(); return Object.entries(P.canvas || {}).filter(([sid, cv]) => names.has(sid) && cv.items?.some(i => i.type !== 'slot' && i.type !== 'conn')); };
 function expInfo(k) {
   const sc = getScenes();
   if (k === 'guion') return `≈ ${totalPages()} pág.`;
+  if (k === 'escaleta') return `${sc.length} escenas`;
+  if (k === 'dialogos') return `${dialogueData(sc).length} personajes`;
   if (k === 'desglose') return `${bdElements().length} elementos`;
   if (k === 'planos') return `${sc.reduce((a, s) => a + meta(s.id).shots.length, 0)} planos`;
   if (k === 'rodaje') return `${P.days.length} días`;
@@ -874,14 +887,15 @@ function exportDialog() {
     <div class="row" style="margin:0 0 4px"><span class="muted" style="font-size:12px">Qué incluir</span><span class="spacer"></span><button class="btn sm" data-all>Todo</button><button class="btn sm" data-none>Nada</button></div>
     <div class="chk-list">${EXP.map(([k, l]) => `<label class="chk"><input type="checkbox" data-s="${k}" ${UI.exp.has(k) ? 'checked' : ''}><span>${l}</span><span class="muted">${expInfo(k)}</span></label>`).join('')}</div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" data-json checked><span>Respaldo .json dentro del .zip</span><span class="muted">para volver a abrirlo aquí</span></label>
-    <p class="muted" style="font-size:12px;margin:10px 0 0"><b>PDF:</b> un solo documento con lo marcado (en la ventana de imprimir, elige «Guardar como PDF»).<br><b>Archivos .zip:</b> guion en Fountain y Final Draft, tablas .csv que abre Excel, imágenes de los planos, moodboards en PNG y el respaldo.</p>
-    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn" data-xlsx title="Una fila por plano, con casillas para video, audio y notas">Excel de rodaje</button><button class="btn" data-zip>Archivos (.zip)</button><button class="btn pri" data-pdf>PDF</button></div></div>`;
+    <p class="muted" style="font-size:12px;margin:10px 0 0"><b>PDF:</b> un solo documento con lo marcado (en la ventana de imprimir, elige «Guardar como PDF»).<br><b>Archivos .zip:</b> guion en Fountain y Final Draft, los Excel, imágenes de los planos, moodboards en PNG y el respaldo.</p>
+    <div class="xl-row"><span class="muted">Excel sueltos</span>
+      <button class="btn sm" data-xl="desglose">Desglose general</button><button class="btn sm" data-xl="presupuesto">Presupuesto</button><button class="btn sm" data-xl="planos">Lista de planos</button><button class="btn sm" data-xl="rodaje" title="Una fila por plano, con casillas para video, audio y notas">Script de rodaje</button><button class="btn sm" data-xl="dialogos">Diálogos</button></div>
+    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn" data-zip>Archivos (.zip)</button><button class="btn pri" data-pdf>PDF</button></div></div>`;
   d.hidden = false;
   const secs = () => EXP.map(e => e[0]).filter(k => $(`[data-s="${k}"]`, d).checked);
   d.onclick = e => {
     if (e.target === d || e.target.closest('[data-x]')) { d.hidden = true; return; }
     if (e.target.closest('[data-all]') || e.target.closest('[data-none]')) { const on = !!e.target.closest('[data-all]'); $$('[data-s]', d).forEach(x => x.checked = on); return; }
-    if (e.target.closest('[data-xlsx]')) { d.hidden = true; exportShootXlsx(); return; }
     const pdf = e.target.closest('[data-pdf]'), zip = e.target.closest('[data-zip]'); if (!pdf && !zip) return;
     const S = secs(); if (!S.length) return toast('Marca al menos una sección');
     UI.exp = new Set(S); d.hidden = true;
@@ -893,14 +907,15 @@ function prDesglose(scenes) {
   const rows = scenes.map(s => {
     const m = meta(s.id);
     const cats = BD_CATS.map(([k, l, c]) => { const v = [...new Set([...(k === 'cast' ? s.chars : []), ...(m.bd[k] || [])])]; return v.length ? `<tr><td style="color:${c};font-weight:700;width:170px">${l}</td><td>${esc(v.join(', '))}</td></tr>` : ''; }).join('');
-    if (!cats && !m.notes) return '';
-    return `<div class="pr-block"><h3>${s.num}. ${esc(s.heading)} <small>${fmtE(s.eighths)} pág.</small></h3><table class="pr-table">${cats}${m.notes ? `<tr><td style="width:170px;font-weight:700">Notas</td><td>${esc(m.notes)}</td></tr>` : ''}</table></div>`;
+    if (!cats && !m.notes && !m.desc) return '';
+    const ficha = [['Locación', locOf(s)], ['Set', setOf(s)], ['INT/EXT', s.ie], ['Día/noche', dayNight(s)], ['Día dramático', m.dday]].filter(x => x[1]).map(([l, v]) => `<b>${l}:</b> ${esc(v)}`).join(' · ');
+    return `<div class="pr-block"><h3>${s.num}. ${esc(s.heading)} <small>${fmtE(s.eighths)} pág.</small></h3><div class="pr-el">${ficha}</div>${descOf(s) ? `<p class="pr-el">${esc(descOf(s))}</p>` : ''}<table class="pr-table">${cats}${m.notes ? `<tr><td style="width:170px;font-weight:700">Notas</td><td>${esc(m.notes)}</td></tr>` : ''}</table></div>`;
   }).join('');
   return rows || '<p>Aún no hay nada desglosado.</p>';
 }
 function prPlanos(scenes) {
-  const out = scenes.filter(s => meta(s.id).shots.length).map(s => `<div class="pr-block"><h3>${s.num}. ${esc(s.heading)}</h3><table class="pr-table"><thead><tr><th>Plano</th><th>Tamaño</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur.</th><th>Ref.</th></tr></thead><tbody>
-    ${meta(s.id).shots.map((sh, i) => `<tr><td><b>${shotCode(s, i)}</b></td><td>${esc(sh.size)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}${shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b]))).map(p => `<div class="pr-q">«${esc(p.q)}»</div>`).join('')}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<img class="pr-thumb" data-img="${sh.img}" alt="">` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('');
+  const out = scenes.filter(s => meta(s.id).shots.length).map(s => `<div class="pr-block"><h3>${s.num}. ${esc(s.heading)}</h3><table class="pr-table"><thead><tr><th>Plano</th><th>Tipo de plano</th><th>Angulación</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur.</th><th>Ref.</th></tr></thead><tbody>
+    ${meta(s.id).shots.map((sh, i) => `<tr><td><b>${shotCode(s, i)}</b></td><td>${esc(sh.size)}</td><td>${esc(sh.angle)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}${shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b]))).map(p => `<div class="pr-q">«${esc(p.q)}»</div>`).join('')}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<img class="pr-thumb" data-img="${sh.img}" alt="">` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('');
   return out || '<p>Aún no hay planos.</p>';
 }
 function prRodaje(scenes) {
@@ -928,8 +943,12 @@ function prPresupuesto() {
     <tr><td>Previsto</td><td class="num">${money(T.plan)}</td></tr><tr><td>Imprevistos (${num(B.contingency)} %)</td><td class="num">${money(T.cont)}</td></tr>
     <tr><td><b>Total</b></td><td class="num"><b>${money(T.total)}</b></td></tr>${num(B.target) ? `<tr><td>${f.l}</td><td class="num">${f.v}</td></tr>` : ''}
     <tr><td>Gastado real</td><td class="num">${money(T.act)}</td></tr>${P.days.length ? `<tr><td>Por día de rodaje (${P.days.length})</td><td class="num">${money(T.total / P.days.length)}</td></tr>` : ''}</table>
-    ${B.depts.map((d, i) => d.items.length ? `<div class="pr-block"><h3>${esc(d.name)} <small>${money(T.depts[i].p)}</small></h3><table class="pr-table"><thead><tr><th>Concepto</th><th class="num">Cant.</th><th>Unidad</th><th class="num">Valor unitario</th><th class="num">Previsto</th><th class="num">Real</th></tr></thead><tbody>
-      ${d.items.map(it => `<tr><td>${esc(it.name)}</td><td class="num">${esc(it.qty)}</td><td>${esc(it.unit)}</td><td class="num">${money(num(it.cost))}</td><td class="num">${money(num(it.qty) * num(it.cost))}</td><td class="num">${num(it.actual) ? money(num(it.actual)) : ''}</td></tr>`).join('')}</tbody></table></div>` : '').join('')}`;
+    ${STAGES.map(([k, l], n) => {
+      const list = B.depts.map((d, i) => ({ d, t: T.depts[i] })).filter(x => stageOf(x.d) === k && x.d.items.length && (!T.plan && !T.act || x.t.p || x.t.r));
+      if (!list.length) return '';
+      return `<h2 class="pr-stage">${n + 1}. ${l} <small>${money(list.reduce((a, x) => a + x.t.p, 0))}</small></h2>${list.map(({ d, t }) => `<div class="pr-block"><h3>${esc(d.name)} <small>${money(t.p)}</small></h3><table class="pr-table"><thead><tr><th>Concepto</th><th class="num">Cant.</th><th>Unidad</th><th class="num">Valor unitario</th><th class="num">Previsto</th><th class="num">Real</th></tr></thead><tbody>
+      ${d.items.filter(it => !T.plan && !T.act || num(it.cost) || num(it.actual)).map(it => `<tr><td>${esc(it.name)}</td><td class="num">${esc(it.qty)}</td><td>${esc(it.unit)}</td><td class="num">${money(num(it.cost))}</td><td class="num">${money(num(it.qty) * num(it.cost))}</td><td class="num">${num(it.actual) ? money(num(it.actual)) : ''}</td></tr>`).join('')}</tbody></table></div>`).join('')}`;
+    }).join('')}`;
 }
 async function prMoodboard(scenes) {
   const out = [];
@@ -949,10 +968,12 @@ async function exportPDF(secs) {
   const scenes = getScenes(), parts = [];
   if (secs.includes('guion')) parts.push(`<div class="pr-script">${titlePageHTML()}<div class="script">${P.blocks.filter(b => b.x.trim()).map(b => `<div class="el" data-t="${b.t}">${fmtHTML(b)}</div>`).join('')}</div></div>`);
   else parts.push(`<section class="pr-sec pr-cover"><h1>${esc(P.title)}</h1><p>${secs.map(k => EXP.find(e => e[0] === k)[1]).join(' · ')}</p><p>${esc(P.author || 'Glanx Studio')} · ${new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })}</p></section>`);
+  if (secs.includes('escaleta')) parts.push(`<section class="pr-sec">${prHead('Escaleta')}${prEscaleta(scenes)}</section>`);
   if (secs.includes('desglose')) parts.push(`<section class="pr-sec">${prHead('Desglose')}${prDesglose(scenes)}</section>`);
   if (secs.includes('planos')) parts.push(`<section class="pr-sec">${prHead('Lista de planos')}${prPlanos(scenes)}</section>`);
   if (secs.includes('rodaje')) parts.push(`<section class="pr-sec">${prHead('Plan de rodaje')}${prRodaje(scenes)}</section>`);
   if (secs.includes('presupuesto')) parts.push(`<section class="pr-sec">${prHead('Presupuesto')}${prPresupuesto()}</section>`);
+  if (secs.includes('dialogos')) parts.push(`<section class="pr-sec">${prHead('Diálogos')}${prDialogos(scenes)}</section>`);
   if (secs.includes('moodboard')) parts.push(`<section class="pr-sec">${prHead('Moodboard')}${await prMoodboard(scenes)}</section>`);
   const pr = $('#print'); pr.innerHTML = parts.join('');
   await Promise.all($$('img', pr).map(async im => { if (im.dataset.img) { const d = await imgGet(im.dataset.img); if (d) im.src = d; } try { await im.decode(); } catch {} }));
@@ -968,25 +989,20 @@ async function exportZip(secs, withJson) {
   const nf = v => String(num(v)).replace('.', ',');
   const dataPart = d => d.split(',')[1], extOf = d => (/^data:image\/(\w+)/.exec(d)?.[1] || 'jpg').replace('jpeg', 'jpg');
   if (secs.includes('guion')) { z.file(base + '.fountain', toFountain()); z.file(base + '.fdx', toFDX()); }
-  if (secs.includes('desglose')) {
-    const rows = [['Escena', 'Encabezado', 'Categoría', 'Elemento']];
-    scenes.forEach(s => { const m = meta(s.id); BD_CATS.forEach(([k, l]) => [...new Set([...(k === 'cast' ? s.chars : []), ...(m.bd[k] || [])])].forEach(v => rows.push([s.num, s.heading, l, v]))); if (m.notes) rows.push([s.num, s.heading, 'Notas', m.notes]); });
-    z.file('desglose.csv', csv(rows));
-  }
+  const addXl = async kind => { const doc = XL_DOCS[kind](); if (doc) z.file(doc.file + '.xlsx', await (await xlsxBlob(doc.sheets, doc.decimals)).arrayBuffer()); };
+  if (secs.includes('desglose')) await addXl('desglose');
+  if (secs.includes('dialogos')) await addXl('dialogos');
   if (secs.includes('planos')) {
-    const rows = [['Plano', 'Escena', 'Encabezado', 'Tamaño', 'Lente', 'Movimiento', 'Descripción', 'Partes del guion', 'Duración (s)', 'Imagen']];
     for (const s of scenes) for (const [i, sh] of meta(s.id).shots.entries()) {
-      let file = '';
-      if (sh.img) { const d = await imgGet(sh.img); if (d) { file = `planos/escena-${s.num}-plano-${shotCode(s, i)}.${extOf(d)}`; z.file(file, dataPart(d), { base64: true }); } }
-      rows.push([shotCode(s, i), s.num, s.heading, sh.size, sh.lens, sh.move, sh.desc, shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b]))).map(p => p.q).join(' … '), sh.dur ? nf(sh.dur) : '', file]);
+      if (sh.img) { const d = await imgGet(sh.img); if (d) z.file(`planos/escena-${s.num}-plano-${shotCode(s, i)}.${extOf(d)}`, dataPart(d), { base64: true }); }
     }
-    z.file('planos.csv', csv(rows));
+    await addXl('planos');
   }
   if (secs.includes('rodaje')) {
     const L = planDays(scenes), byId = L.byId, rows = [];
     if (L.mode === 'shots') {
-      rows.push(['Día', 'Fecha', 'Notas del día', 'Orden', 'Plano', 'Escena', 'I/E', 'Locación', 'Momento', 'Tamaño', 'Lente', 'Movimiento', 'Descripción', 'Duración (s)']);
-      L.days.forEach((x, i) => x.shots.forEach((id, k) => { const { s, sh, i: n } = L.all.get(id); rows.push([i + 1, x.d.date || '', x.d.note || '', k + 1, shotCode(s, n), s.num, s.ie, s.loc, s.time, sh.size, sh.lens, sh.move, sh.desc, sh.dur ? nf(sh.dur) : '']); }));
+      rows.push(['Día', 'Fecha', 'Notas del día', 'Orden', 'Plano', 'Escena', 'I/E', 'Locación', 'Momento', 'Tipo de plano', 'Angulación', 'Lente', 'Movimiento', 'Descripción', 'Duración (s)']);
+      L.days.forEach((x, i) => x.shots.forEach((id, k) => { const { s, sh, i: n } = L.all.get(id); rows.push([i + 1, x.d.date || '', x.d.note || '', k + 1, shotCode(s, n), s.num, s.ie, s.loc, s.time, sh.size, sh.angle || '', sh.lens, sh.move, sh.desc, sh.dur ? nf(sh.dur) : '']); }));
     } else {
       rows.push(['Día', 'Fecha', 'Notas del día', 'Escena', 'I/E', 'Locación', 'Momento', 'Páginas', 'Personajes', 'Planos']);
       L.days.forEach((x, i) => x.scenes.map(id => byId[id]).forEach(s => rows.push([i + 1, x.d.date || '', x.d.note || '', s.num, s.ie, s.loc, s.time, nf(Math.round(s.eighths / 8 * 1000) / 1000), s.chars.join(', '), meta(s.id).shots.map((sh, j) => shotCode(s, j)).join(' ')])));
@@ -994,13 +1010,7 @@ async function exportZip(secs, withJson) {
     z.file('plan-de-rodaje.csv', csv(rows));
     const xl = await exportShootXlsx(true); if (xl) z.file('script-de-rodaje.xlsx', xl);
   }
-  if (secs.includes('presupuesto')) {
-    const B = P.budget, T = budgetTotals();
-    const rows = [['Departamento', 'Concepto', 'Cantidad', 'Unidad', 'Valor unitario', 'Previsto', 'Real']];
-    B.depts.forEach(d => d.items.forEach(it => rows.push([d.name, it.name, nf(it.qty), it.unit, nf(it.cost), nf(num(it.qty) * num(it.cost)), nf(it.actual)])));
-    rows.push([], ['', 'Previsto', '', '', '', nf(T.plan), nf(T.act)], ['', `Imprevistos (${num(B.contingency)} %)`, '', '', '', nf(T.cont)], ['', 'Total', '', '', '', nf(T.total)], ['', 'Presupuesto inicial', '', '', '', nf(B.target)], ['', 'Moneda: ' + B.currency]);
-    z.file('presupuesto.csv', csv(rows));
-  }
+  if (secs.includes('presupuesto')) await addXl('presupuesto');
   if (secs.includes('moodboard')) for (const [sid, cv] of mbBoards()) {
     const sc = scenes.find(s => s.id === sid);
     const c = await mbRenderCanvas(cv, null, 2);
@@ -1018,9 +1028,10 @@ window.addEventListener('afterprint', () => { document.body.classList.remove('pr
 
 /* ================= Lista lateral de escenas ================= */
 function sceneList(scenes, { general = false, right } = {}) {
+  const sort = !general && !isRO() && scenes.length > 1; // en el moodboard no se reordena
   return `<div class="side-head">Escenas <span>${scenes.length}</span></div><div class="scene-list">
     ${general ? `<button class="sc ${UI.sid === 'general' ? 'on' : ''}" data-sid="general"><b>★</b><span>General (todo el proyecto)</span><i>${(P.boards.general || []).length || ''}</i></button>` : ''}
-    ${scenes.map(s => `<button class="sc ${UI.sid === s.id ? 'on' : ''}" data-sid="${s.id}"><b>${s.num}</b><span>${esc(s.heading || '(sin encabezado)')}</span><i>${right ? right(s) : fmtE(s.eighths)}</i></button>`).join('')
+    ${scenes.map(s => `<button class="sc ${UI.sid === s.id ? 'on' : ''}" data-sid="${s.id}"${sort ? ' draggable="true" title="Arrastra para cambiar el orden"' : ''}><b>${s.num}</b><span>${esc(s.heading || '(sin encabezado)')}</span><i>${right ? right(s) : fmtE(s.eighths)}</i></button>`).join('')
     || '<p class="muted pad">Aún no hay escenas. En el guion, escribe un encabezado como <b>INT. CASA - NOCHE</b>.</p>'}</div>`;
 }
 function ensureSid(scenes, allowGeneral) {
@@ -1058,6 +1069,7 @@ function renderGuion() {
     const el = ed.querySelector(`[data-id="${sid}"]`); if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' }); ed.focus(); setCaret(el, el.textContent.length); markCur();
   });
+  if (UI.jump) { const el = ed.querySelector(`[data-id="${UI.jump}"]`); UI.jump = null; if (el) setTimeout(() => { el.scrollIntoView({ block: 'center' }); ed.focus(); setCaret(el, el.textContent.length); markCur(); }, 60); }
   try { document.execCommand('styleWithCSS', false, false); } catch {}
   $('.toolbar').addEventListener('mousedown', e => {
     if (e.target.closest('[data-typebtn]')) { e.preventDefault(); $('#typeMenu').hidden = !$('#typeMenu').hidden; return; }
@@ -1298,7 +1310,8 @@ function renderDesglose() {
   const scenes = getScenes(); ensureSid(scenes);
   const s = scenes.find(x => x.id === UI.sid);
   let body;
-  if (UI.bdAll) body = bdSummary(scenes);
+  if (UI.bdCast) body = bdCastView(scenes);
+  else if (UI.bdAll) body = bdSummary(scenes);
   else if (!s) body = `<p class="muted">Escribe al menos una escena en la pestaña Guion.</p>`;
   else {
     const m = meta(s.id);
@@ -1308,6 +1321,7 @@ function renderDesglose() {
     body = `<div class="scene-head"><span class="num">${s.num}</span><h2>${esc(s.heading)}</h2>
         ${s.ie ? `<span class="pill">${s.ie}</span>` : ''}${s.time ? `<span class="pill ${s.night ? 'night' : 'day'}">${esc(s.time)}</span>` : ''}
         <span class="pill">${fmtE(s.eighths)} pág.</span></div>
+      ${bdFicha(s)}
       <p class="sub">Selecciona palabras en el texto de la escena para etiquetarlas, o escríbelas en cada categoría y pulsa Enter.</p>
       <div class="excerpt script mini" id="excerpt">${s.blocks.length ? s.blocks.filter(b => b.x.trim()).map(b => `<div class="el" data-t="${b.t}">${highlight(upT(b), terms)}</div>`).join('') : '<span style="color:#888">(Escena sin texto)</span>'}</div>
       <div class="bd-grid">${BD_CATS.map(([k, l, c]) => {
@@ -1325,12 +1339,13 @@ function renderDesglose() {
     <section class="main"><div class="main-narrow">
       <div class="row" style="margin-bottom:14px"><h1 class="vt">Desglose</h1><span class="spacer"></span>
         <button class="btn sm" data-tobudget title="Añade reparto, utilería, vestuario… como conceptos del presupuesto">Pasar al presupuesto →</button>
-        <button class="btn ${UI.bdAll ? '' : 'pri'} sm" data-mode="0">Por escena</button><button class="btn ${UI.bdAll ? 'pri' : ''} sm" data-mode="1">Resumen de todo el guion</button></div>
+        <button class="btn sm" data-xl="desglose" title="Desglose general, locaciones y actores">Excel</button>
+        <button class="btn ${UI.bdAll || UI.bdCast ? '' : 'pri'} sm" data-mode="0">Por escena</button><button class="btn ${UI.bdAll && !UI.bdCast ? 'pri' : ''} sm" data-mode="1">Resumen de todo el guion</button><button class="btn ${UI.bdCast ? 'pri' : ''} sm" data-mode="2">Locaciones y actores</button></div>
       ${body}</div></section></div>`;
-  bindSide(sid => { UI.sid = sid; UI.bdAll = false; renderDesglose(); });
+  bindSide(sid => { UI.sid = sid; UI.bdAll = UI.bdCast = false; renderDesglose(); });
   const main = $('.main');
   main.addEventListener('click', e => {
-    const md = e.target.closest('[data-mode]'); if (md) { UI.bdAll = md.dataset.mode === '1'; renderDesglose(); return; }
+    const md = e.target.closest('[data-mode]'); if (md) { UI.bdAll = md.dataset.mode === '1'; UI.bdCast = md.dataset.mode === '2'; renderDesglose(); return; }
     if (e.target.closest('[data-tobudget]')) { bdBudgetDialog(); return; }
     const rm = e.target.closest('[data-rm]');
     if (rm) { meta(UI.sid).bd[rm.dataset.rm].splice(+rm.dataset.i, 1); save(); keepScroll(renderDesglose); }
@@ -1341,7 +1356,7 @@ function renderDesglose() {
     addTag(UI.sid, inp.dataset.add, v);
     keepScroll(renderDesglose); $(`[data-add="${inp.dataset.add}"]`)?.focus();
   });
-  main.addEventListener('input', e => { if (e.target.matches('[data-notes]')) { meta(UI.sid).notes = e.target.value; save(); } });
+  main.addEventListener('input', e => { if (bdFieldInput(e.target)) return; if (e.target.matches('[data-notes]')) { meta(UI.sid).notes = e.target.value; save(); } });
   $('#excerpt')?.addEventListener('mouseup', () => setTimeout(showTagpop, 0));
 }
 function addTag(sid, cat, v) {
@@ -1460,8 +1475,8 @@ function renderPlanos() {
   if (UI.shotsAll) {
     const all = scenes.flatMap(sc => (meta(sc.id).shots).map((sh, i) => ({ sc, sh, i })));
     const dur = all.reduce((a, x) => a + num(x.sh.dur), 0);
-    body = all.length ? `<div class="shots-wrap"><table class="shots"><thead><tr><th>Plano</th><th>Escena</th><th>Tamaño</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur.</th><th>Ref.</th></tr></thead><tbody>
-      ${all.map(({ sc, sh, i }) => `<tr><td>${shotCode(sc, i)}</td><td class="muted" style="font-family:var(--mono);font-size:12px"><b>${sc.num}</b> · ${esc(sc.loc)}</td><td>${esc(sh.size)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<div class="thumb"><img data-img="${sh.img}" alt=""></div>` : ''}</td></tr>`).join('')}
+    body = all.length ? `<div class="shots-wrap"><table class="shots"><thead><tr><th>Plano</th><th>Escena</th><th>Tipo de plano</th><th>Angulación</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur.</th><th>Ref.</th></tr></thead><tbody>
+      ${all.map(({ sc, sh, i }) => `<tr><td>${shotCode(sc, i)}</td><td class="muted" style="font-family:var(--mono);font-size:12px"><b>${sc.num}</b> · ${esc(sc.loc)}</td><td>${esc(sh.size)}</td><td>${esc(sh.angle)}</td><td>${esc(sh.lens)}</td><td>${esc(sh.move)}</td><td>${esc(sh.desc)}</td><td>${sh.dur ? esc(sh.dur) + ' s' : ''}</td><td>${sh.img ? `<div class="thumb"><img data-img="${sh.img}" alt=""></div>` : ''}</td></tr>`).join('')}
       </tbody></table></div><div class="tot"><span><b>${all.length}</b> planos</span><span><b>${fmtDur(dur)}</b> en pantalla</span></div>` : '<p class="muted">Aún no hay planos.</p>';
   } else if (!s) body = `<p class="muted">Escribe al menos una escena en la pestaña Guion.</p>`;
   else {
@@ -1471,15 +1486,16 @@ function renderPlanos() {
     body = `<div class="scene-head"><span class="num">${s.num}</span><h2>${esc(s.heading)}</h2>${s.time ? `<span class="pill ${s.night ? 'night' : 'day'}">${esc(s.time)}</span>` : ''}</div>
       <p class="sub" style="margin:-6px 0 8px">${isRO() ? 'Las partes marcadas muestran qué cubre cada plano.' : 'Selecciona texto de la escena y elige a qué plano va (o crea uno nuevo con eso).'}</p>
       <div class="excerpt script mini shot-ex" id="shotEx">${shotExcerpt(s)}</div>
-      <div class="shots-wrap"><table class="shots"><thead><tr><th>Plano</th><th>Tamaño</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur. (s)</th><th>Ref.</th><th></th></tr></thead><tbody>
+      <div class="shots-wrap"><table class="shots"><thead><tr><th>Plano</th><th>Tipo de plano</th><th>Angulación</th><th>Lente</th><th>Movimiento</th><th>Descripción</th><th>Dur. (s)</th><th>Ref.</th><th></th></tr></thead><tbody>
       ${shots.map((sh, i) => `<tr data-i="${i}" style="--c:${shotColor(i)}"><td class="shcode">${shotCode(s, i)}</td>
-        <td style="width:170px"><select class="inp" data-f="size"><option value=""></option>${SIZES.map(o => `<option ${sh.size === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
-        <td style="width:90px"><input class="inp" data-f="lens" value="${esc(sh.lens)}" placeholder="35mm" list="lenses"></td>
-        <td style="width:160px"><select class="inp" data-f="move"><option value=""></option>${MOVES.map(o => `<option ${sh.move === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
-        <td style="min-width:220px"><input class="inp" data-f="desc" value="${esc(sh.desc)}" placeholder="Qué se ve, quién, acción…">
+        <td style="width:150px"><select class="inp" data-f="size"><option value=""></option>${SIZES.map(o => `<option ${sh.size === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
+        <td style="width:140px"><select class="inp" data-f="angle"><option value=""></option>${ANGLES.map(o => `<option ${sh.angle === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
+        <td style="width:92px;min-width:92px"><input class="inp" data-f="lens" value="${esc(sh.lens)}" placeholder="35mm" list="lenses"></td>
+        <td style="width:140px"><select class="inp" data-f="move"><option value=""></option>${MOVES.map(o => `<option ${sh.move === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
+        <td style="min-width:180px"><input class="inp" data-f="desc" value="${esc(sh.desc)}" placeholder="Qué se ve, quién, acción…">
           ${shotParts(sh, byId).length ? `<div class="sh-parts">${shotParts(sh, byId).map((pt, k) => `<span class="sh-part" title="${esc(pt.q)}">«${esc(pt.q.length > 60 ? pt.q.slice(0, 60) + '…' : pt.q)}»<button data-rmpart="${k}" title="Quitar del plano">×</button></span>`).join('')}</div>` : ''}</td>
         <td style="width:80px"><input class="inp" type="number" min="0" data-f="dur" value="${esc(sh.dur)}"></td>
-        <td><div class="thumbw">${sh.img ? `<div class="thumb" data-view="${sh.img}" title="Ver en grande"><img data-img="${sh.img}" alt=""></div><span class="thumb-acts"><button class="iconbtn" data-pick title="Cambiar imagen">✎</button><button class="iconbtn" data-rmimg title="Quitar imagen">×</button></span>` : '<div class="thumb" data-pick title="Añadir imagen de referencia">+</div>'}</div></td>
+        <td><div class="thumbw">${sh.img ? `<div class="thumb" data-view="${sh.img}" title="Ver en grande"><img data-img="${sh.img}" alt=""></div><span class="thumb-acts"><button data-pick title="Cambiar imagen">Cambiar</button><button class="del" data-rmimg title="Quitar imagen">Quitar</button></span>` : '<div class="thumb" data-pick title="Añadir imagen de referencia">+</div>'}</div></td>
         <td><button class="iconbtn" data-mv="-1" title="Subir">↑</button><button class="iconbtn" data-mv="1" title="Bajar">↓</button><button class="iconbtn" data-dup title="Duplicar">⧉</button><button class="iconbtn" data-x title="Borrar">×</button></td></tr>`).join('')}
       </tbody></table></div>
       <datalist id="lenses">${['14mm', '16mm', '24mm', '35mm', '50mm', '85mm', '100mm macro', '135mm', '24-70mm', '70-200mm'].map(l => `<option value="${l}">`).join('')}</datalist>
@@ -1489,6 +1505,7 @@ function renderPlanos() {
   app.innerHTML = `<div class="layout"><aside class="side">${sceneList(scenes, { right: x => meta(x.id).shots.length || '' })}</aside>
     <section class="main"><div class="main-narrow" style="max-width:1250px">
       <div class="row" style="margin-bottom:14px"><h1 class="vt">Lista de planos</h1><span class="spacer"></span>
+        <button class="btn sm" data-xl="planos">Excel</button>
         <button class="btn ${UI.shotsAll ? '' : 'pri'} sm" data-mode="0">Por escena</button><button class="btn ${UI.shotsAll ? 'pri' : ''} sm" data-mode="1">Todo el guion</button></div>
       ${body}</div></section></div>`;
   hydrate();
@@ -1499,18 +1516,18 @@ function renderPlanos() {
     const md = e.target.closest('[data-mode]'); if (md) { UI.shotsAll = md.dataset.mode === '1'; renderPlanos(); return; }
     if (e.target.closest('[data-addshot]')) {
       const sh = shotsOf(); const last = sh[sh.length - 1];
-      sh.push({ id: uid(), size: '', lens: last?.lens || '', move: '', desc: '', dur: '', img: null });
+      sh.push({ id: uid(), size: '', angle: '', lens: last?.lens || '', move: '', desc: '', dur: '', img: null });
       save(); keepScroll(renderPlanos); $$('.shots tbody tr').pop()?.querySelector('select')?.focus(); return;
     }
     const tr = e.target.closest('tr[data-i]'); if (!tr) return; const i = +tr.dataset.i; const sh = shotsOf();
-    if (e.target.closest('[data-x]')) { if (sh[i].img) imgDel(sh[i].img).catch(() => {}); sh.splice(i, 1); }
+    if (e.target.closest('[data-x]')) sh.splice(i, 1);
     else if (e.target.closest('[data-dup]')) sh.splice(i + 1, 0, { ...sh[i], id: uid(), img: null, parts: [] });
     else if (e.target.closest('[data-mv]')) { const j = i + +e.target.closest('[data-mv]').dataset.mv; if (j < 0 || j >= sh.length) return; [sh[i], sh[j]] = [sh[j], sh[i]]; }
     else if (e.target.closest('[data-rmpart]')) { const sc = getScenes().find(x => x.id === UI.sid); const byId = Object.fromEntries(sc.blocks.map(b => [b.id, b])); const keep = shotParts(sh[i], byId); keep.splice(+e.target.closest('[data-rmpart]').dataset.rmpart, 1); sh[i].parts = keep; }
-    else if (e.target.closest('[data-rmimg]')) { if (!confirm('¿Quitar la imagen de este plano?')) return; imgDel(sh[i].img).catch(() => {}); sh[i].img = null; }
+    else if (e.target.closest('[data-rmimg]')) { const shot = sh[i], was = shot.img, pid = P.id; shot.img = null; undoToast('Imagen quitada del plano', () => { if (P?.id !== pid || isRO()) return; const live = Object.values(P.scenes).flatMap(m => m.shots || []).find(x => x.id === shot.id); if (!live || live.img) return; live.img = was; save(); if (UI.view === 'planos') keepScroll(renderPlanos); }); }
     else if (e.target.closest('[data-pick]')) {
       const [f] = await pickFiles('image/*'); if (!f) return;
-      try { if (sh[i].img) imgDel(sh[i].img).catch(() => {}); sh[i].img = await storeImage(f); } catch (err) { toast(err.message); return; }
+      try { sh[i].img = await storeImage(f); } catch (err) { toast(err.message); return; }
     } else return;
     save(); keepScroll(renderPlanos);
   });
@@ -1591,7 +1608,7 @@ function showShotPop() {
   pop.onclick = e => {
     const t = e.target.closest('[data-tosh]'); if (!t) return;
     let i = t.dataset.tosh;
-    if (i === 'new') { const last = shots[shots.length - 1]; shots.push({ id: uid(), size: '', lens: last?.lens || '', move: '', desc: q.length <= 140 ? q : q.slice(0, 137) + '…', dur: '', img: null, parts: [] }); i = shots.length - 1; }
+    if (i === 'new') { const last = shots[shots.length - 1]; shots.push({ id: uid(), size: '', angle: '', lens: last?.lens || '', move: '', desc: q.length <= 140 ? q : q.slice(0, 137) + '…', dur: '', img: null, parts: [] }); i = shots.length - 1; }
     const sh = shots[+i]; sh.parts ||= [];
     parts.forEach(p => { if (!sh.parts.some(o => o.b === p.b && o.s === p.s && o.e === p.e)) sh.parts.push(p); });
     if (!sh.desc) sh.desc = q.length <= 140 ? q : q.slice(0, 137) + '…';
@@ -1685,7 +1702,7 @@ function movePlanScene(sid, dayId, index) {
 }
 const dayName = (d, i, fmt = { weekday: 'long', day: 'numeric', month: 'long' }) => `Día ${i + 1}${d.date ? ' · ' + new Date(d.date + 'T12:00').toLocaleDateString('es-CO', fmt) : ''}${d.note ? ' · ' + d.note : ''}`;
 const sceneMoment = s => [s.loc === '—' ? '' : s.loc, s.time].filter(Boolean).join(' · ') || s.heading;
-const shotTech = sh => [sh.lens, sh.move, sh.dur ? sh.dur + ' s' : ''].filter(Boolean);
+const shotTech = sh => [sh.angle, sh.lens, sh.move, sh.dur ? sh.dur + ' s' : ''].filter(Boolean);
 const sceneParts = (s, sh) => shotParts(sh, Object.fromEntries(s.blocks.map(b => [b.id, b])));
 function sceneElements(s) {
   const m = P.scenes[s.id] || {};
@@ -1701,7 +1718,7 @@ function sceneInfo(s) {
   </div>`;
 }
 function stripShots(s, where) {
-  return `<div class="strip-shots">${meta(s.id).shots.map((sh, i) => `<div class="ss-row"><b>${shotCode(s, i)}</b><span>${esc(sh.size) || '—'}</span><span class="muted">${esc([sh.lens, sh.move].filter(Boolean).join(' · '))}</span><span class="ss-desc">${esc(sh.desc)}${where ? where(sh.id) : ''}${sceneParts(s, sh).map(p => `<i class="ps-q">«${esc(p.q)}»</i>`).join('')}</span><span class="muted">${sh.dur ? esc(sh.dur) + ' s' : ''}</span>${sh.img ? `<span class="ss-th" data-view="${sh.img}"><img data-img="${sh.img}" alt=""></span>` : '<span></span>'}</div>`).join('')}
+  return `<div class="strip-shots">${meta(s.id).shots.map((sh, i) => `<div class="ss-row"><b>${shotCode(s, i)}</b><span>${esc(sh.size) || '—'}</span><span class="muted">${esc([sh.angle, sh.lens, sh.move].filter(Boolean).join(' · '))}</span><span class="ss-desc">${esc(sh.desc)}${where ? where(sh.id) : ''}${sceneParts(s, sh).map(p => `<i class="ps-q">«${esc(p.q)}»</i>`).join('')}</span><span class="muted">${sh.dur ? esc(sh.dur) + ' s' : ''}</span>${sh.img ? `<span class="ss-th" data-view="${sh.img}"><img data-img="${sh.img}" alt=""></span>` : '<span></span>'}</div>`).join('')}
     ${sceneInfo(s)}
     <button class="btn ghost sm" data-goshot="${s.id}">Editar planos de la escena ${s.num} →</button></div>`;
 }
@@ -1934,11 +1951,13 @@ function renderPresupuesto() {
   app.innerHTML = `<section class="main"><div class="main-narrow">
     <div class="row" style="margin-bottom:6px"><h1 class="vt">Presupuesto</h1><span class="spacer"></span>
       <label class="muted">Moneda <select class="inp" data-cur style="width:auto;display:inline-block">${Object.keys(CURRENCIES).map(c => `<option ${B.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      ${B.currency === 'COP' ? `<label class="muted" title="Para la columna en dólares del Excel">1 USD = <input class="inp" type="number" min="0" step="any" data-usd value="${esc(B.usd || '')}" placeholder="tasa" style="width:90px;display:inline-block"></label>` : ''}
       <label class="muted">Imprevistos % <input class="inp" type="number" min="0" max="100" data-cont value="${esc(B.contingency)}" style="width:70px;display:inline-block"></label></div>
     <p class="sub">Valor previsto = cantidad × valor unitario. En "Real" apunta lo que de verdad se pagó.</p>
     <div class="row" style="margin-bottom:12px"><button class="btn sm" data-frombd>← Traer del desglose</button>
       <button class="btn sm" data-fit title="Ajusta los valores unitarios para que el total quede en el presupuesto inicial">Cuadrar al presupuesto inicial</button>
-      ${B.fitUndo ? '<button class="btn sm" data-unfit>Deshacer el ajuste</button>' : ''}<span class="spacer"></span>
+      ${B.fitUndo ? '<button class="btn sm" data-unfit>Deshacer el ajuste</button>' : ''}
+      <button class="btn sm" data-tpl title="Rubros por etapas, como el formato del FDC">Plantilla de productora</button><button class="btn sm pri" data-xl="presupuesto">Excel</button><span class="spacer"></span>
       <span class="muted" data-k="perday">${perDay(T)}</span></div>
     <div class="kpis">
       <div class="kpi kpi-in"><span>Presupuesto inicial</span><input class="inp" type="number" min="0" step="any" data-target value="${esc(B.target || '')}" placeholder="¿Cuánto hay para el rodaje?"></div>
@@ -1948,9 +1967,11 @@ function renderPresupuesto() {
       <div class="kpi"><span>Disponible</span><b data-k="left" class="${T.total - T.act < 0 ? 'bad' : 'ok'}">${money(T.total - T.act)}</b></div>
       <div class="kpi"><span data-k="difl">${fitInfo(T).l}</span><b data-k="dif" class="${fitInfo(T).c}">${fitInfo(T).v}</b><small data-k="difs">${fitInfo(T).s}</small></div>
     </div>
-    ${B.depts.map((d, di) => { const t = T.depts[di]; const pct = t.p ? Math.min(100, t.r / t.p * 100) : (t.r ? 100 : 0); return `
+    ${STAGES.map(([sk, sl], sn) => { const group = B.depts.map((d, di) => ({ d, di })).filter(x => stageOf(x.d) === sk); if (!group.length) return ''; return `
+    <div class="stage-h"><b>${sn + 1}. ${sl}</b><span data-stage="${sk}">${money(group.reduce((a, x) => a + T.depts[x.di].p, 0))}</span></div>
+    ${group.map(({ d, di }, dn) => { const t = T.depts[di]; const pct = t.p ? Math.min(100, t.r / t.p * 100) : (t.r ? 100 : 0); return `
     <details class="dept" data-dept="${d.id}" ${open.has(d.id) ? 'open' : ''}>
-      <summary><span class="car">▸</span><span><b>${esc(d.name)}</b> <span class="muted">${d.items.length ? '· ' + d.items.length + ' conceptos' : ''}</span> <span class="muted pct" data-dpct="${d.id}">${T.plan && t.p ? Math.round(t.p / T.plan * 100) + ' %' : ''}</span></span>
+      <summary><span class="car">▸</span><span><span class="muted code">${sn + 1}.${dn + 1}</span> <b>${esc(d.name)}</b> <span class="muted">${d.items.length ? '· ' + d.items.length + ' conceptos' : ''}</span> <span class="muted pct" data-dpct="${d.id}">${T.plan && t.p ? Math.round(t.p / T.plan * 100) + ' %' : ''}</span></span>
         <span class="money" data-dp="${d.id}">${money(t.p)}</span><span class="money act muted" data-dr="${d.id}">${money(t.r)} real</span>
         <span class="bar"><i data-db="${d.id}" class="${t.r > t.p ? 'over' : ''}" style="width:${pct}%"></i></span></summary>
       <div class="items"><table><thead><tr><th>Concepto</th><th class="num" style="width:80px">Cant.</th><th style="width:100px">Unidad</th><th class="num" style="width:140px">Valor unitario</th><th class="num" style="width:130px">Previsto</th><th class="num" style="width:140px">Real</th><th style="width:30px"></th></tr></thead><tbody>
@@ -1964,16 +1985,18 @@ function renderPresupuesto() {
           <td><button class="iconbtn" data-xi="${ii}" title="Borrar">×</button></td></tr>`).join('')}
       </tbody></table>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-additem>+ Concepto</button><span class="spacer"></span>
+        <select class="inp" data-dstage style="width:auto" title="Etapa">${STAGES.map(([k, l]) => `<option value="${k}" ${k === sk ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <input class="inp" data-dname value="${esc(d.name)}" style="width:220px" title="Nombre del departamento"><button class="btn sm danger" data-deldept>Borrar departamento</button></div></div>
-    </details>`; }).join('')}
+    </details>`; }).join('')}`; }).join('')}
     <div class="row" style="margin-top:10px"><button class="btn" data-adddept>+ Departamento</button></div>
-    <datalist id="units">${['días', 'horas', 'semanas', 'unidad', 'persona', 'jornada', 'global', 'km'].map(u => `<option value="${u}">`).join('')}</datalist>
+    <datalist id="units">${['días', 'horas', 'semanas', 'meses', 'paquete', 'unidad', 'persona', 'jornada', 'global', 'km'].map(u => `<option value="${u}">`).join('')}</datalist>
   </div></section>`;
   const main = $('.main');
   main.addEventListener('toggle', e => { const d = e.target.closest('details.dept'); if (!d) return; d.open ? open.add(d.dataset.dept) : open.delete(d.dataset.dept); }, true);
   const deptOf = el => B.depts.find(d => d.id === el.closest('[data-dept]')?.dataset.dept);
   main.addEventListener('click', e => {
     if (e.target.closest('[data-frombd]')) { bdBudgetDialog(); return; }
+    if (e.target.closest('[data-tpl]')) { addBudgetTemplate(); return; }
     if (e.target.closest('[data-fit]')) { fitBudget(); return; }
     if (e.target.closest('[data-unfit]')) { const m = new Map(B.fitUndo); B.depts.forEach(d => d.items.forEach(it => { if (m.has(it.id)) it.cost = m.get(it.id); })); delete B.fitUndo; save(); keepScroll(renderPresupuesto); toast('Ajuste deshecho'); return; }
     if (e.target.closest('[data-adddept]')) { const d = { id: uid(), name: 'Nuevo departamento', items: [] }; B.depts.push(d); open.add(d.id); save(); keepScroll(renderPresupuesto); return; }
@@ -1986,12 +2009,13 @@ function renderPresupuesto() {
     const t = e.target;
     if (t.matches('[data-cont]')) B.contingency = num(t.value);
     else if (t.matches('[data-target]')) B.target = t.value;
+    else if (t.matches('[data-usd]')) B.usd = t.value;
     else if (t.matches('[data-dname]')) { const d = deptOf(t); d.name = t.value; t.closest('details').querySelector('summary b').textContent = t.value; }
     else if (t.dataset.f) { const d = deptOf(t); const it = d.items[+t.closest('tr').dataset.ii]; it[t.dataset.f] = t.type === 'number' ? t.value : t.value; }
     else return;
     save(); updateBudget();
   });
-  main.addEventListener('change', e => { if (e.target.matches('[data-cur]')) { B.currency = e.target.value; save(); keepScroll(renderPresupuesto); } });
+  main.addEventListener('change', e => { if (e.target.matches('[data-dstage]')) { deptOf(e.target).stage = e.target.value; save(); keepScroll(renderPresupuesto); } else if (e.target.matches('[data-cur]')) { B.currency = e.target.value; save(); keepScroll(renderPresupuesto); } });
 }
 function updateBudget() {
   const T = budgetTotals();
@@ -1999,6 +2023,7 @@ function updateBudget() {
   const l = $('[data-k=left]'); l.textContent = money(T.total - T.act); l.className = T.total - T.act < 0 ? 'bad' : 'ok';
   const f = fitInfo(T); $('[data-k=difl]').textContent = f.l; $('[data-k=dif]').textContent = f.v; $('[data-k=dif]').className = f.c; $('[data-k=difs]').textContent = f.s;
   $('[data-k=perday]').textContent = perDay(T);
+  $$('[data-stage]').forEach(el => el.textContent = money(P.budget.depts.reduce((a, d, i) => a + (stageOf(d) === el.dataset.stage ? T.depts[i].p : 0), 0)));
   P.budget.depts.forEach((d, i) => { const c = $(`[data-dpct="${d.id}"]`); if (c) c.textContent = T.plan && T.depts[i].p ? Math.round(T.depts[i].p / T.plan * 100) + ' %' : ''; });
   P.budget.depts.forEach((d, i) => {
     const t = T.depts[i]; const pct = t.p ? Math.min(100, t.r / t.p * 100) : (t.r ? 100 : 0);
@@ -3364,13 +3389,16 @@ async function cloudHome() {
   $$('[data-up]').forEach(b => b.hidden = false);
   try {
     const list = await cloudList(); if (!$('#cloudBox')) return;
-    $('#cloudCount').textContent = list.length;
-    box.innerHTML = `<div class="plist">${list.map(p => `<div class="pcard cloud" data-copen="${p.id}">
+    const shown = list.filter(p => inFolder(p.id));
+    $('#cloudCount').textContent = shown.length;
+    box.innerHTML = `<div class="plist">${shown.map(p => `<div class="pcard cloud" data-copen="${p.id}" draggable="true">
+        <span class="badge">☁ Nube</span>
         <h3>${esc(p.title)}</h3>
         <div class="meta">${p.owner === CL.user.id ? 'Tuyo' : 'De ' + esc(p.owner_email || '—')} · editado ${fmtDate(p.updated_at)}${p.updated_by_name ? ' por ' + esc(p.updated_by_name) : ''}</div>
         ${lockFresh(p) ? `<div class="lockpill">✎ ${p.lock_user === CL.user.id ? 'Lo estás editando tú' : esc(p.lock_name || 'Alguien') + ' está editando'}</div>` : ''}
+        ${folderSelect(p.id)}
         <div class="acts">${p.owner === CL.user.id ? `<button class="btn sm danger" data-cdel="${p.id}">Borrar de la nube</button>` : ''}</div></div>`).join('')
-      || '<p class="muted">Aún no hay guiones en la nube. Abre uno de este navegador y pulsa «Subir a la nube», o súbelo desde su tarjeta.</p>'}</div>`;
+      || `<p class="muted">${list.length ? 'No hay guiones de la nube en esta carpeta.' : 'Aún no hay guiones en la nube. Sube uno desde su tarjeta, en «Solo en este equipo».'}</p>`}</div>`;
   } catch (e) { box.innerHTML = `<p class="muted">No se pudo leer la nube: ${esc(e.message)}</p>`; }
 }
 async function cloudUpload(id) {
@@ -3443,6 +3471,7 @@ function applyRow(row) {
   const keep = MBL.ready && P?.id === row.id ? P.canvas : null; // el moodboard vive en mb_items, no en el guion
   const p = normalizeProject(row.data); p.cloud = true; p.title = row.title || p.title; p.updated = new Date(row.updated_at).getTime();
   if (keep) { p.canvas = keep; p.boards = {}; }
+  autoVersion(localStorage.getItem(PKEY(p.id)), p);
   P = p; writeProject(P);
 }
 async function refetch() {
@@ -3930,7 +3959,7 @@ app.addEventListener('click', async e => {
     const lp = loadProject(del.dataset.cdel); if (lp) { delete lp.cloud; writeProject(lp); }
     return renderHome();
   }
-  const co = t.closest('[data-copen]'); if (co) { e.stopPropagation(); location.hash = `#/p/${co.dataset.copen}/guion`; }
+  const co = !t.closest('select') && t.closest('[data-copen]'); if (co) { e.stopPropagation(); location.hash = `#/p/${co.dataset.copen}/guion`; }
 }, true);
 /* ---- menciones (@persona) y avisos ---- */
 async function upsertProfile() {
@@ -4073,6 +4102,797 @@ async function feedbackDialog() {
   };
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-fb]')) feedbackDialog(); });
+
+/* ================= Ficha de escena, locaciones y elenco ================= */
+const sceneMeta = s => P.scenes[s.id] || {};
+const locOf = s => (sceneMeta(s).loc || (s.loc === '—' ? '' : s.loc) || '').trim();
+const setOf = s => (sceneMeta(s).set || locOf(s)).trim();
+const dayNight = s => (/AMANECER|ATARDECER|ANOCHECER/i.exec(s.time)?.[0].toUpperCase()) || (s.night ? 'NOCHE' : /D[IÍ]A|DAY|MAÑANA|TARDE|MEDIOD/i.test(s.time) ? 'DÍA' : '');
+function descOf(s) {
+  const own = (sceneMeta(s).desc || '').trim(); if (own) return own;
+  const a = (s.blocks.find(b => b.t === 'action' && b.x.trim())?.x || '').trim();
+  return a.length > 220 ? a.slice(0, 217) + '…' : a;
+}
+const upList = list => { const m = new Map(); list.forEach(v => { const k = String(v).trim().toUpperCase(); if (k && !m.has(k)) m.set(k, String(v).trim()); }); return [...m.values()]; };
+const catList = (s, ...keys) => upList(keys.flatMap(k => sceneMeta(s).bd?.[k] || []));
+const sceneCast = s => upList([...s.chars, ...(sceneMeta(s).bd?.cast || [])]).map(x => x.toUpperCase());
+function castSummary(scenes) {
+  const m = new Map();
+  scenes.forEach(s => sceneCast(s).forEach(n => { if (!m.has(n)) m.set(n, { name: n, sc: [] }); m.get(n).sc.push(s.num); }));
+  return [...m.values()].sort((a, b) => b.sc.length - a.sc.length || a.name.localeCompare(b.name));
+}
+function locSummary(scenes) {
+  const m = new Map();
+  scenes.forEach(s => {
+    const name = (locOf(s) || 'SIN LOCACIÓN').toUpperCase();
+    if (!m.has(name)) m.set(name, { name, sets: new Map(), sc: [] });
+    const l = m.get(name), set = setOf(s); l.sc.push(s.num); if (set) l.sets.set(set.toUpperCase(), set);
+  });
+  return [...m.values()];
+}
+const ROLES = ['principal', 'secundario', 'figurante', 'extra'];
+function bdCastView(scenes) {
+  const locs = locSummary(scenes), cast = castSummary(scenes);
+  if (!scenes.length) return '<p class="muted">Escribe al menos una escena en la pestaña Guion.</p>';
+  return `<p class="sub">Estas dos tablas salen en la segunda hoja del Excel de desglose.</p>
+    <div class="card tbl-card"><table class="sum"><thead><tr><th style="width:24%">Locación</th><th style="width:24%">Sets</th><th style="width:90px">Escenas</th><th>Observaciones</th></tr></thead><tbody>
+    ${locs.map(l => `<tr><td><b>${esc(l.name)}</b></td><td>${esc([...l.sets.values()].join(', '))}</td><td class="muted">${l.sc.join(', ')}</td><td><input class="inp" data-locnote="${esc(l.name)}" value="${esc(P.locNotes?.[l.name] || '')}" placeholder="Cómo debe ser, permisos, ubicación…"></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="card tbl-card"><table class="sum"><thead><tr><th style="width:24%">Personaje</th><th style="width:160px">Denominación</th><th style="width:90px">Cant. escenas</th><th>Breve perfil</th></tr></thead><tbody>
+    ${cast.map(c => `<tr><td><b>${esc(c.name)}</b></td><td><select class="inp" data-role="${esc(c.name)}"><option value=""></option>${ROLES.map(r => `<option ${P.cast?.[c.name]?.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></td><td class="muted">${c.sc.length}</td><td><input class="inp" data-profile="${esc(c.name)}" value="${esc(P.cast?.[c.name]?.profile || '')}" placeholder="Edad, físico, carácter…"></td></tr>`).join('') || '<tr><td colspan="4" class="muted">Aún no hay personajes.</td></tr>'}
+    </tbody></table></div>`;
+}
+function bdFicha(s) {
+  const m = meta(s.id);
+  return `<div class="ficha">
+    <label>Locación<input class="inp" data-ficha="loc" value="${esc(m.loc || '')}" placeholder="${esc(s.loc)}"></label>
+    <label>Set<input class="inp" data-ficha="set" value="${esc(m.set || '')}" placeholder="${esc(locOf(s))}"></label>
+    <label>Día dramático<input class="inp" data-ficha="dday" value="${esc(m.dday || '')}" placeholder="1, 2, 3…"></label>
+    <label class="wide">Descripción corta de la escena<input class="inp" data-ficha="desc" value="${esc(m.desc || '')}" placeholder="${esc(descOf(s) || 'Qué pasa en la escena')}"></label>
+  </div>`;
+}
+function bdFieldInput(t) {
+  if (t.dataset.ficha) meta(UI.sid)[t.dataset.ficha] = t.value;
+  else if (t.dataset.locnote != null) (P.locNotes ||= {})[t.dataset.locnote] = t.value;
+  else if (t.dataset.role != null) ((P.cast ||= {})[t.dataset.role] ||= {}).role = t.value;
+  else if (t.dataset.profile != null) ((P.cast ||= {})[t.dataset.profile] ||= {}).profile = t.value;
+  else return false;
+  save(); return true;
+}
+
+/* ================= Escaleta (tarjetas para reordenar) ================= */
+function scriptUnits() {
+  let cur = { type: 'pre', id: null, blocks: [] }; const units = [cur];
+  for (const b of P.blocks) {
+    if (b.t === 'scene' || b.t === 'act') { cur = { type: b.t, id: b.id, blocks: [b] }; units.push(cur); }
+    else cur.blocks.push(b);
+  }
+  return units;
+}
+let escSnapAt = 0, escDrag = null;
+function moveScene(id, targetId, after) {
+  if (isRO()) return roWarn();
+  if (id === targetId) return;
+  syncNow();
+  const units = scriptUnits(), i = units.findIndex(u => u.id === id); if (i < 0) return;
+  const [u] = units.splice(i, 1), j = units.findIndex(x => x.id === targetId); if (j < 0) return;
+  units.splice(j + (after ? 1 : 0), 0, u);
+  const blocks = units.flatMap(x => x.blocks);
+  if (blocks.every((b, k) => b === P.blocks[k])) return;
+  if (Date.now() - escSnapAt > 5 * 60e3) { escSnapAt = Date.now(); saveVersion(P, 'Antes de reordenar la escaleta', true); }
+  const order = scriptUnits().map(x => x.id), pid = P.id;
+  P.blocks = blocks; save(); rerender();
+  undoToast('Escena movida', () => {
+    if (P?.id !== pid || isRO()) return;
+    syncNow();
+    const at = x => { const i = order.indexOf(x.id); return i < 0 ? order.length : i; };
+    P.blocks = scriptUnits().sort((a, b) => at(a) - at(b)).flatMap(x => x.blocks); save(); rerender();
+  });
+}
+/* arrastrar en la lista lateral de escenas (guion, desglose y planos) */
+{
+  let from = null;
+  const item = e => e.target.closest?.('.scene-list .sc[data-sid]');
+  const mark = () => $$('.sc.drop-a,.sc.drop-b').forEach(x => x.classList.remove('drop-a', 'drop-b'));
+  const lower = (el, e) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+  app.addEventListener('dragstart', e => { const b = item(e); if (!b?.draggable) return; from = b.dataset.sid; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/glanx-scene', from); });
+  app.addEventListener('dragover', e => { const b = from && item(e); if (!b) return; e.preventDefault(); mark(); b.classList.add(lower(b, e) ? 'drop-a' : 'drop-b'); });
+  app.addEventListener('drop', e => { const b = from && item(e); if (!b) return; e.preventDefault(); const id = from; from = null; mark(); moveScene(id, b.dataset.sid, lower(b, e)); });
+  app.addEventListener('dragend', () => { from = null; mark(); });
+}
+const ESC_COLORS = ['#f2b544', '#ef5b5b', '#ff6fae', '#a970ff', '#3e9bff', '#40c4aa', '#9bd149'];
+const ESC_W = 270, ESC_GAP = 24, ESC_ROW = 390;
+// imagen de la tarjeta: la elegida, si no la del primer plano, si no la del moodboard de la escena
+const escImage = id => P.scenes[id]?.img || P.scenes[id]?.shots?.find(x => x.img)?.img || P.canvas?.[id]?.items?.find(x => x.img)?.img || P.boards?.[id]?.find(x => x.img)?.img || '';
+const escMode = () => UI.escMode || (UI.escMode = localStorage.getItem('glanx.escMode') === 'mural' ? 'mural' : 'orden');
+
+/* ---- crear, duplicar y borrar escenas ---- */
+function putUnits(blocks, msg) { // cambia el guion dejando «Deshacer»
+  const was = P.blocks, pid = P.id;
+  P.blocks = blocks; save(); rerender();
+  if (msg) undoToast(msg, () => { if (P?.id !== pid || isRO()) return; syncNow(); P.blocks = was; save(); rerender(); });
+}
+function placeNear(id, nearId) { // en el mural, la tarjeta nueva queda junto a la de origen
+  const p = P.escPos?.[nearId]; if (p) P.escPos[id] = { x: p.x + 40, y: p.y + 40 };
+}
+function addScene(afterId) {
+  if (isRO()) return roWarn();
+  syncNow();
+  const id = uid(), unit = [{ id, t: 'scene', x: 'INT. LUGAR - DÍA' }, { id: uid(), t: 'action', x: '' }];
+  const units = scriptUnits(), i = units.findIndex(u => u.id === afterId);
+  units.splice(i < 0 ? units.length : i + 1, 0, { id, type: 'scene', blocks: unit });
+  placeNear(id, afterId); UI.escFocus = id; UI.escTag = '';
+  putUnits(units.flatMap(u => u.blocks));
+}
+function duplicateScene(sid) {
+  if (isRO()) return roWarn();
+  syncNow();
+  const units = scriptUnits(), i = units.findIndex(u => u.id === sid); if (i < 0) return;
+  const ids = {}, blocks = units[i].blocks.map(b => { ids[b.id] = uid(); return { ...b, id: ids[b.id] }; });
+  const id = ids[sid], m = JSON.parse(JSON.stringify(meta(sid)));
+  (m.shots || []).forEach(sh => { sh.id = uid(); sh.parts = (sh.parts || []).filter(p => ids[p.b]).map(p => ({ ...p, b: ids[p.b] })); });
+  P.scenes[id] = m; placeNear(id, sid);
+  units.splice(i + 1, 0, { id, type: 'scene', blocks });
+  putUnits(units.flatMap(u => u.blocks), 'Escena duplicada');
+}
+function deleteScene(sid) {
+  if (isRO()) return roWarn();
+  syncNow();
+  const units = scriptUnits(), u = units.find(x => x.id === sid); if (!u) return;
+  saveVersion(P, 'Antes de borrar una escena', true);
+  const rest = units.filter(x => x !== u).flatMap(x => x.blocks);
+  putUnits(rest.length ? rest : [{ id: uid(), t: 'action', x: '' }], 'Escena borrada con su texto');
+}
+
+/* ---- mural: posiciones libres que no cambian el guion ---- */
+function escPositions(scenes) {
+  const pos = P.escPos || {}, cols = 4, placed = scenes.filter(s => pos[s.id]);
+  const base = placed.length ? Math.max(...placed.map(s => pos[s.id].y)) + ESC_ROW : 0;
+  let k = 0;
+  return Object.fromEntries(scenes.map(s => [s.id, pos[s.id] || { x: (k % cols) * (ESC_W + ESC_GAP), y: base + Math.floor(k++ / cols) * ESC_ROW }]));
+}
+// orden de lectura del mural: por filas, de izquierda a derecha
+function muralOrder(scenes) {
+  const pos = escPositions(scenes), list = scenes.map(s => ({ id: s.id, ...pos[s.id] })).sort((a, b) => a.y - b.y), rows = [];
+  for (const c of list) { const r = rows[rows.length - 1]; if (r && c.y - r[0].y < 180) r.push(c); else rows.push([c]); }
+  return rows.flatMap(r => r.sort((a, b) => a.x - b.x).map(c => c.id));
+}
+function applyMuralOrder() {
+  if (isRO()) return roWarn();
+  syncNow();
+  const scenes = getScenes(), order = muralOrder(scenes);
+  if (order.every((id, i) => scenes[i].id === id)) return toast('El guion ya está en ese orden');
+  saveVersion(P, 'Antes de aplicar el orden del mural', true);
+  const units = scriptUnits(), byId = new Map(units.map(u => [u.id, u])); let k = 0;
+  // los actos se quedan en su sitio; las escenas se reparten en el orden del mural
+  putUnits(units.map(u => u.type === 'scene' ? byId.get(order[k++]) : u).flatMap(u => u.blocks), 'Guion reordenado según el mural');
+}
+
+function renderEscaleta() {
+  const scenes = getScenes(), byId = Object.fromEntries(scenes.map(s => [s.id, s]));
+  const dayOf = id => { const L = P.days.findIndex(d => d.scenes?.includes(id)); return L < 0 ? '' : 'Día ' + (L + 1); };
+  const units = scriptUnits().filter(u => u.type !== 'pre'), mural = escMode() === 'mural', ro = isRO();
+  const tags = new Map(); scenes.forEach(s => { const m = P.scenes[s.id]; if (m?.tag && !tags.has(m.tag)) tags.set(m.tag, m.color || '#8e909b'); });
+  if (UI.escTag && !tags.has(UI.escTag)) UI.escTag = '';
+  const pos = mural ? escPositions(scenes) : null;
+  const card = s => {
+    const m = meta(s.id), img = escImage(s.id), raw = s.blocks && P.blocks.find(b => b.id === s.id)?.x || '';
+    return `<article class="esc-card ${s.night ? 'night' : 'day'}${UI.escTag && m.tag !== UI.escTag ? ' dim' : ''}" data-esc="${s.id}" style="${m.color ? `--c:${m.color};` : ''}${mural ? `left:${pos[s.id].x}px;top:${pos[s.id].y}px` : ''}">
+      <header><span class="esc-grip" draggable="${!ro && !mural}" title="Arrastra para mover"><span class="grip">⋮⋮</span><b>${s.num}</b></span><input class="esc-head" data-head="${s.id}" value="${esc(raw)}" placeholder="INT. LUGAR - DÍA" spellcheck="false"></header>
+      <div class="esc-pic">${img ? `<img class="esc-img" data-img="${img}" data-big="${img}" alt="" draggable="false">` : ''}<span class="esc-pic-acts"><button data-pic="${s.id}">${img ? 'Cambiar' : '+ Imagen'}</button>${m.img ? `<button data-unpic="${s.id}">Quitar</button>` : ''}</span></div>
+      <textarea class="inp" data-desc="${s.id}" rows="3" placeholder="${esc(descOf(s) || '¿Qué pasa en esta escena?')}">${esc(m.desc || '')}</textarea>
+      <div class="esc-chars">${esc(sceneCast(s).join(', ')) || '<span class="muted">Sin personajes</span>'}</div>
+      <div class="esc-tags"><input class="inp" data-tagname="${s.id}" value="${esc(m.tag || '')}" placeholder="Etiqueta (coro, acto 1…)" list="escTagList">
+        <span class="esc-dots">${ESC_COLORS.map(c => `<button data-color="${c}" class="${m.color === c ? 'on' : ''}" style="background:${c}" title="Color" aria-label="Color"></button>`).join('')}</span></div>
+      <footer><span>${fmtE(s.eighths)} pág.${m.shots.length ? ` · ${m.shots.length} planos` : ''}${dayOf(s.id) ? ' · ' + dayOf(s.id) : ''}</span><span class="spacer"></span>
+        ${mural ? '' : '<button class="iconbtn" data-escmv="-1" title="Mover antes">←</button><button class="iconbtn" data-escmv="1" title="Mover después">→</button>'}
+        <button class="iconbtn" data-escadd="${s.id}" title="Nueva escena después de esta">＋</button><button class="iconbtn" data-escdup="${s.id}" title="Duplicar escena">⧉</button><button class="iconbtn" data-escdel="${s.id}" title="Borrar escena">×</button>
+        <button class="btn sm" data-open-scene="${s.id}">Abrir</button></footer>
+    </article>`;
+  };
+  const empty = '<p class="muted">Aún no hay escenas. Pulsa «+ Escena» para empezar a armar la historia.</p>';
+  const bar = `<div class="row esc-bar"><h1 class="vt">Escaleta</h1>
+      <span class="seg"><button class="btn sm ${mural ? '' : 'pri'}" data-escmode="orden">Orden</button><button class="btn sm ${mural ? 'pri' : ''}" data-escmode="mural">Mural libre</button></span>
+      <button class="btn sm" data-escadd="">+ Escena</button><span class="spacer"></span>
+      ${mural ? '<button class="btn sm" data-escgrid title="Vuelve a acomodar las tarjetas según el guion">Acomodar</button><button class="btn sm pri" data-escapply title="Ordena el guion leyendo el mural por filas, de izquierda a derecha">Aplicar este orden al guion</button>' : `<span class="muted">${scenes.length} escenas · ${totalPages()} pág.</span>`}</div>
+    ${tags.size ? `<div class="fbar esc-filter"><button class="fchip ${UI.escTag ? '' : 'on'}" data-esctag="">Todas</button>${[...tags].map(([t, c]) => `<button class="fchip ${UI.escTag === t ? 'on' : ''}" data-esctag="${esc(t)}"><i style="background:${c}"></i>${esc(t)}</button>`).join('')}</div>` : ''}
+    <p class="sub">${mural ? 'Acomoda las tarjetas como quieras: el guion no cambia hasta que pulses «Aplicar este orden al guion» (se lee por filas, de izquierda a derecha). Arrastra el fondo para moverte; Ctrl + rueda para acercar.' : 'Arrastra una tarjeta por su número (o usa las flechas) y el guion se reordena con ella, con su desglose y planos.'}</p>
+    <datalist id="escTagList">${[...tags.keys(), ...['Intro', 'Verso', 'Coro', 'Puente', 'Final', 'Acto 1', 'Acto 2', 'Acto 3'].filter(t => !tags.has(t))].map(t => `<option value="${esc(t)}">`).join('')}</datalist>`;
+  app.innerHTML = mural
+    ? `<section class="main esc-main mural">${bar}<div class="esc-board"><div class="esc-world">${scenes.map(card).join('')}</div>
+        <div class="esc-zoom"><button data-z="out" title="Alejar">−</button><span id="escPct"></span><button data-z="in" title="Acercar">+</button><button data-z="fit">Ver todo</button></div>${scenes.length ? '' : empty}</div></section>`
+    : `<section class="main esc-main"><div class="main-narrow" style="max-width:1250px">${bar}
+        <div class="esc-grid">${units.map(u => u.type === 'act' ? `<div class="esc-act" data-esc="${u.id}">${esc(u.blocks[0].x || 'ACTO')}</div>` : byId[u.id] ? card(byId[u.id]) : '').join('') || empty}</div></div></section>`;
+  hydrate();
+  const main = $('.main');
+  if (mural) escBoard(scenes);
+  if (ro) $$('.esc-head,.esc-card textarea,.esc-tags input', main).forEach(x => x.readOnly = true);
+  if (UI.escFocus) { const i = $(`[data-head="${UI.escFocus}"]`, main); UI.escFocus = null; if (i) { i.closest('.esc-card').scrollIntoView({ block: 'nearest', inline: 'nearest' }); i.focus({ preventScroll: true }); i.select(); } }
+
+  main.addEventListener('input', e => {
+    const t = e.target; if (isRO()) return;
+    if (t.dataset.desc) meta(t.dataset.desc).desc = t.value;
+    else if (t.dataset.head) { const b = P.blocks.find(x => x.id === t.dataset.head); b.x = t.value; delete b.h; }
+    else return;
+    save();
+  });
+  main.addEventListener('change', e => {
+    const id = e.target.dataset.tagname; if (!id || isRO()) return;
+    const m = meta(id), name = e.target.value.trim(); m.tag = name;
+    if (name) { // la misma etiqueta usa el mismo color
+      const same = Object.entries(P.scenes).find(([k, x]) => k !== id && x.tag === name && x.color && byId[k]);
+      if (same) m.color = same[1].color; else if (!m.color) m.color = ESC_COLORS[tags.size % ESC_COLORS.length];
+    }
+    save(); setTimeout(() => { if (UI.view === 'escaleta') keepScroll(renderEscaleta); }, 0);
+  });
+  main.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('.esc-head,[data-tagname]')) e.target.blur(); });
+  main.addEventListener('click', async e => {
+    const t = a => e.target.closest(`[data-${a}]`), idOf = () => e.target.closest('[data-esc]')?.dataset.esc;
+    if (t('escmode')) { UI.escMode = t('escmode').dataset.escmode; localStorage.setItem('glanx.escMode', UI.escMode); return renderEscaleta(); }
+    if (t('esctag')) { UI.escTag = t('esctag').dataset.esctag; return keepScroll(renderEscaleta); }
+    if (t('open-scene')) { UI.sid = UI.jump = t('open-scene').dataset.openScene; return go('guion'); }
+    if (t('big')) return openImage(await imgGet(t('big').dataset.big));
+    if (t('escadd')) return addScene(t('escadd').dataset.escadd);
+    if (t('escdup')) return duplicateScene(t('escdup').dataset.escdup);
+    if (t('escdel')) return deleteScene(t('escdel').dataset.escdel);
+    if (t('escapply')) return applyMuralOrder();
+    if (t('escgrid')) { if (isRO()) return roWarn(); const was = P.escPos; P.escPos = {}; UI.escCam = null; save(); renderEscaleta(); return undoToast('Tarjetas acomodadas', () => { P.escPos = was; UI.escCam = null; save(); rerender(); }); }
+    if (isRO()) return;
+    if (t('color')) { const m = meta(idOf()), c = t('color').dataset.color; m.color = m.color === c ? '' : c;
+      if (m.tag) Object.values(P.scenes).forEach(x => { if (x.tag === m.tag) x.color = m.color; });
+      save(); return keepScroll(renderEscaleta); }
+    if (t('pic')) { const id = t('pic').dataset.pic, [f] = await pickFiles('image/*'); if (!f) return; try { meta(id).img = await storeImage(f); } catch (err) { return toast(err.message); } save(); return keepScroll(renderEscaleta); }
+    if (t('unpic')) { const m = meta(t('unpic').dataset.unpic), was = m.img; m.img = ''; save(); keepScroll(renderEscaleta); return undoToast('Imagen quitada', () => { m.img = was; save(); rerender(); }); }
+    const mv = t('escmv'); if (!mv) return;
+    const id = idOf(), all = scriptUnits().filter(u => u.type !== 'pre'), to = all[all.findIndex(u => u.id === id) + +mv.dataset.escmv];
+    if (to) moveScene(id, to.id, +mv.dataset.escmv > 0);
+  });
+  if (mural) return;
+  const mark = () => $$('.drop-a,.drop-b', main).forEach(x => x.classList.remove('drop-a', 'drop-b'));
+  const side = (el, e) => { const r = el.getBoundingClientRect(); return el.classList.contains('esc-act') ? e.clientY > r.top + r.height / 2 : e.clientX > r.left + r.width / 2; };
+  main.addEventListener('dragstart', e => {
+    const h = e.target.closest?.('.esc-grip'); if (!h) return;
+    const c = h.closest('.esc-card'); escDrag = c.dataset.esc; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/glanx-scene', escDrag); e.dataTransfer.setDragImage(c, 20, 14);
+  });
+  main.addEventListener('dragover', e => { const t = e.target.closest('[data-esc]'); if (!escDrag || !t) return; e.preventDefault(); mark(); t.classList.add(side(t, e) ? 'drop-a' : 'drop-b'); });
+  main.addEventListener('drop', e => { const t = e.target.closest('[data-esc]'); if (!escDrag || !t) return; e.preventDefault(); const id = escDrag; escDrag = null; mark(); moveScene(id, t.dataset.esc, side(t, e)); });
+  main.addEventListener('dragend', () => { escDrag = null; mark(); });
+}
+/* lienzo del mural: mover tarjetas, desplazarse y acercar */
+function escBoard(scenes) {
+  const board = $('.esc-board'), world = $('.esc-world');
+  const apply = () => { const c = UI.escCam; world.style.transform = `translate(${c.x}px,${c.y}px) scale(${c.z})`; board.style.backgroundPosition = `${c.x}px ${c.y}px`; board.style.backgroundSize = `${24 * c.z}px ${24 * c.z}px`; $('#escPct').textContent = Math.round(c.z * 100) + ' %'; };
+  const zoom = (z, cx = board.clientWidth / 2, cy = board.clientHeight / 2) => {
+    const c = UI.escCam, nz = Math.max(.25, Math.min(1.6, z));
+    c.x = cx - (cx - c.x) * nz / c.z; c.y = cy - (cy - c.y) * nz / c.z; c.z = nz; apply();
+  };
+  const fit = () => {
+    const cards = $$('.esc-card', world); if (!cards.length) { UI.escCam = { x: 20, y: 20, z: 1 }; return apply(); }
+    const x0 = Math.min(...cards.map(c => c.offsetLeft)), y0 = Math.min(...cards.map(c => c.offsetTop));
+    const w = Math.max(...cards.map(c => c.offsetLeft + c.offsetWidth)) - x0, h = Math.max(...cards.map(c => c.offsetTop + c.offsetHeight)) - y0;
+    const z = Math.max(.35, Math.min(1, (board.clientWidth - 40) / w, (board.clientHeight - 40) / h));
+    UI.escCam = { z, x: Math.max(20, (board.clientWidth - w * z) / 2) - x0 * z, y: 20 - y0 * z }; apply();
+  };
+  if (!UI.escCam || UI.escCam.pid !== P.id) { fit(); UI.escCam.pid = P.id; } else apply();
+  board.addEventListener('click', e => {
+    const b = e.target.closest('[data-z]'); if (!b) return;
+    if (b.dataset.z === 'fit') { fit(); UI.escCam.pid = P.id; } else zoom(UI.escCam.z * (b.dataset.z === 'in' ? 1.2 : 1 / 1.2));
+  });
+  board.addEventListener('wheel', e => {
+    if (e.target.closest('textarea') && !e.ctrlKey) return;
+    e.preventDefault(); const r = board.getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) zoom(UI.escCam.z * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * .004), e.clientX - r.left, e.clientY - r.top);
+    else { UI.escCam.x -= e.shiftKey ? e.deltaY : e.deltaX; UI.escCam.y -= e.shiftKey ? 0 : e.deltaY; apply(); }
+  }, { passive: false });
+  let drag = null;
+  board.addEventListener('pointerdown', e => {
+    if (e.button > 1 || e.target.closest('input,textarea,button,select,.esc-zoom')) return;
+    const card = !isRO() && e.button === 0 && e.target.closest('.esc-card');
+    if (e.target.closest('.esc-card') && !card) return;
+    drag = { card, x: e.clientX, y: e.clientY, moved: false, ox: card ? card.offsetLeft : UI.escCam.x, oy: card ? card.offsetTop : UI.escCam.y };
+    board.setPointerCapture(e.pointerId); e.preventDefault(); document.activeElement?.blur?.();
+  });
+  board.addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    if (drag.card) { drag.card.classList.add('moving'); drag.card.style.left = drag.ox + dx / UI.escCam.z + 'px'; drag.card.style.top = drag.oy + dy / UI.escCam.z + 'px'; }
+    else { UI.escCam.x = drag.ox + dx; UI.escCam.y = drag.oy + dy; apply(); }
+  });
+  const end = e => {
+    if (!drag) return; const d = drag; drag = null;
+    if (!d.moved) { const img = e.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-big]'); if (img) imgGet(img.dataset.big).then(openImage); return; }
+    if (!d.card) return;
+    d.card.classList.remove('moving');
+    // al mover una por primera vez se fijan todas, para que las demás no salten
+    const all = escPositions(scenes); all[d.card.dataset.esc] = { x: Math.round(d.card.offsetLeft), y: Math.round(d.card.offsetTop) };
+    P.escPos = all; save();
+  };
+  board.addEventListener('pointerup', end); board.addEventListener('pointercancel', end);
+}
+
+/* ================= Diálogos por personaje ================= */
+function dialogueData(scenes = getScenes()) {
+  const map = new Map();
+  const get = n => map.get(n) || map.set(n, { name: n, lines: [], words: 0, sc: new Set() }).get(n);
+  for (const s of scenes) {
+    sceneCast(s).forEach(n => get(n).sc.add(s.num));
+    let who = '', paren = '', prev = null;
+    for (const b of s.blocks) {
+      if (b.t === 'character') { who = cleanChar(b.x); paren = ''; }
+      else if (b.t === 'paren') paren = b.x.trim();
+      else if (b.t === 'dialogue' && who && b.x.trim()) {
+        const c = get(who), text = b.x.trim(); c.sc.add(s.num);
+        c.lines.push({ s, paren, text, cue: prev && prev.who !== who ? prev : null });
+        c.words += text.split(/\s+/).length; prev = { who, text }; paren = '';
+      } else who = '';
+    }
+  }
+  return [...map.values()].sort((a, b) => b.words - a.words || b.sc.size - a.sc.size);
+}
+const talkTime = w => fmtDur(w / 150 * 60);
+function dialogueSheet(c) {
+  let last = null;
+  return c.lines.map(l => {
+    const head = l.s === last ? '' : `<h4>${l.s.num}. ${esc(l.s.heading)}</h4>`; last = l.s;
+    return `${head}<div class="dlg-l">${l.cue ? `<div class="dlg-cue"><b>${esc(l.cue.who)}:</b> ${esc(l.cue.text.length > 110 ? '…' + l.cue.text.slice(-107) : l.cue.text)}</div>` : ''}<div class="dlg-t">${l.paren ? `<i>${esc(l.paren)}</i> ` : ''}${esc(l.text)}</div></div>`;
+  }).join('') || '<p class="muted">Este personaje no tiene diálogos.</p>';
+}
+function dialogueTable(data) {
+  const total = data.reduce((a, c) => a + c.words, 0) || 1;
+  return `<table class="sum"><thead><tr><th>Personaje</th><th class="num">Intervenciones</th><th class="num">Palabras</th><th class="num">% del diálogo</th><th class="num">Tiempo aprox.</th><th>Escenas</th></tr></thead><tbody>
+    ${data.map(c => `<tr data-who="${esc(c.name)}"><td><b>${esc(c.name)}</b></td><td class="num">${c.lines.length}</td><td class="num">${c.words}</td><td class="num">${Math.round(c.words / total * 100)} %</td><td class="num">${c.words ? talkTime(c.words) : '—'}</td><td class="muted">${[...c.sc].sort((a, b) => a - b).join(', ')}</td></tr>`).join('')}</tbody></table>`;
+}
+function renderDialogos() {
+  const scenes = getScenes(), data = dialogueData(scenes), c = data.find(x => x.name === UI.who);
+  if (!c) UI.who = null;
+  app.innerHTML = `<div class="layout"><aside class="side"><div class="side-head">Personajes <span>${data.length}</span></div><div class="scene-list">
+      <button class="sc ${!c ? 'on' : ''}" data-who=""><b>★</b><span>Todos (resumen)</span><i></i></button>
+      ${data.map(x => `<button class="sc ${x === c ? 'on' : ''}" data-who="${esc(x.name)}"><b></b><span>${esc(x.name)}</span><i>${x.lines.length || ''}</i></button>`).join('')}</div></aside>
+    <section class="main"><div class="main-narrow">
+      <div class="row" style="margin-bottom:14px"><h1 class="vt">${c ? esc(c.name) : 'Diálogos por personaje'}</h1><span class="spacer"></span>
+        <button class="btn sm" data-dlgpdf>${c ? 'Hoja de ensayo (PDF)' : 'PDF'}</button><button class="btn sm" data-xl="dialogos">Excel</button></div>
+      ${c ? `<p class="sub">${c.lines.length} intervenciones · ${c.words} palabras · ${talkTime(c.words)} hablando aprox. · ${c.sc.size} escenas. En gris, el pie: lo último que dice la otra persona antes de cada réplica.</p><div class="card dlg">${dialogueSheet(c)}</div>`
+        : data.length ? `<p class="sub">Toca un personaje para ver solo sus diálogos con el pie de cada uno. El tiempo se calcula a 150 palabras por minuto.</p><div class="card tbl-card dlg-sum">${dialogueTable(data)}</div>` : '<p class="muted">Aún no hay personajes. En el guion usa el tipo «Personaje» y debajo «Diálogo».</p>'}
+    </div></section></div>`;
+  $('.layout').addEventListener('click', e => {
+    if (e.target.closest('[data-dlgpdf]')) return exportPDF(['dialogos']);
+    const w = e.target.closest('[data-who]'); if (w) { UI.who = w.dataset.who || null; renderDialogos(); }
+  });
+}
+
+/* ---- para el PDF ---- */
+function prEscaleta(scenes) {
+  return scenes.length ? `<table class="pr-table"><thead><tr><th>Esc.</th><th>Imagen</th><th>Encabezado</th><th>Qué pasa</th><th>Personajes</th><th>Pág.</th></tr></thead><tbody>${scenes.map(s => { const m = P.scenes[s.id] || {}, img = escImage(s.id); return `<tr><td class="pr-strip ${stripClass(s)}"><b>${s.num}</b></td><td>${img ? `<img class="pr-thumb" data-img="${img}" alt="">` : ''}</td><td>${esc(s.heading)}${m.tag ? `<div class="pr-el"><b${m.color ? ` style="border-bottom:3px solid ${m.color}"` : ''}>${esc(m.tag)}</b></div>` : ''}</td><td>${esc(descOf(s))}</td><td>${esc(sceneCast(s).join(', '))}</td><td>${fmtE(s.eighths)}</td></tr>`; }).join('')}</tbody></table>` : '<p>Aún no hay escenas.</p>';
+}
+function prDialogos(scenes) {
+  const data = dialogueData(scenes), c = UI.view === 'dialogos' && data.find(x => x.name === UI.who);
+  if (c) return `<h2>${esc(c.name)}</h2><div class="dlg">${dialogueSheet(c)}</div>`;
+  return data.length ? dialogueTable(data) : '<p>Aún no hay personajes.</p>';
+}
+
+/* ================= Excel (.xlsx) ================= */
+const XS = { // estilo: [negrita, tamaño, color de letra, relleno, alineación, formato, borde]
+  title: [1, 15, '', '', 'left', 0, 0], sub: [0, 10, '595959', '', 'left', 0, 0],
+  head: [1, 10, 'FFFFFF', '1F1F1F', 'center', 0, 1], txt: [0, 10, '', '', 'left', 0, 1], ctr: [0, 10, '', '', 'center', 0, 1],
+  num: [0, 10, '', '', 'right', 0, 1], money: [0, 10, '', '', 'right', 'm', 1], bold: [1, 10, '', '', 'left', 0, 1], boldm: [1, 10, '', '', 'right', 'm', 1],
+  stage: [1, 11, 'FFFFFF', '3A3A3A', 'left', 0, 1], stagem: [1, 11, 'FFFFFF', '3A3A3A', 'right', 'm', 1],
+  cat: [1, 10, '', 'FBE6B8', 'left', 0, 1], catm: [1, 10, '', 'FBE6B8', 'right', 'm', 1],
+  tot: [1, 12, '', 'F2B544', 'left', 0, 1], totm: [1, 12, '', 'F2B544', 'right', 'm', 1], input: [0, 10, '', 'FFF9DB', 'right', 'm', 1]
+};
+const colName = i => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : '') + String.fromCharCode(65 + i % 26);
+async function xlsxBlob(sheets, decimals) {
+  await loadScript(LIBS.zip);
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PK = 'http://schemas.openxmlformats.org/package/2006', CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+  const names = Object.keys(XS), fonts = ['<font><sz val="10"/><name val="Arial"/></font>'], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'];
+  const idx = (arr, x) => { let i = arr.indexOf(x); if (i < 0) i = arr.push(x) - 1; return i; };
+  const xfs = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>', ...names.map(k => {
+    const [b, sz, color, fill, h, fmt, border] = XS[k];
+    const f = idx(fonts, `<font>${b ? '<b/>' : ''}<sz val="${sz}"/>${color ? `<color rgb="FF${color}"/>` : ''}<name val="Arial"/></font>`);
+    const fl = fill ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="FF${fill}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
+    const nf = fmt === 'm' ? (decimals ? 4 : 3) : fmt;
+    return `<xf numFmtId="${nf}" fontId="${f}" fillId="${fl}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="${h}" vertical="${border ? 'top' : 'center'}" wrapText="${border ? 1 : 0}"/></xf>`;
+  })];
+  const side = n => `<${n} style="thin"><color rgb="FFBFBFBF"/></${n}>`;
+  const styles = `${head}<styleSheet xmlns="${NS}"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${side('left')}${side('right')}${side('top')}${side('bottom')}<diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const xmlCell = (ref, c) => {
+    if (c == null) return '';
+    const o = typeof c === 'object' ? c : { v: c };
+    const st = names.indexOf(o.s || (typeof o.v === 'number' ? 'num' : 'txt')) + 1;
+    if (o.f) return `<c r="${ref}" s="${st}"><f>${xmlEsc(o.f)}</f>${typeof o.v === 'number' ? `<v>${o.v}</v>` : ''}</c>`;
+    if (o.v === '' || o.v == null) return `<c r="${ref}" s="${st}"/>`;
+    return typeof o.v === 'number' ? `<c r="${ref}" s="${st}"><v>${o.v}</v></c>` : `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(o.v)}</t></is></c>`;
+  };
+  const sheetXml = sh => {
+    const rows = sh.rows.map((r, i) => {
+      if (!r) return '';
+      const lines = Math.max(1, ...r.map((c, k) => { const v = c && typeof c === 'object' ? c.v : c; const s = c?.s || ''; return typeof v === 'string' && !['title', 'sub', 'stage'].includes(s) ? v.split('\n').reduce((a, l) => a + Math.max(1, Math.ceil(l.length * 1.05 / (sh.cols[k] || 10))), 0) : 1; }));
+      return `<row r="${i + 1}"${lines > 1 ? ` ht="${Math.min(400, lines * 13 + 3)}" customHeight="1"` : ''}>${r.map((c, k) => xmlCell(colName(k) + (i + 1), c)).join('')}</row>`;
+    }).join('');
+    const [col, row] = sh.freeze || [0, 0];
+    const pane = row ? `<pane ${col ? `xSplit="${col}" ` : ''}ySplit="${row}" topLeftCell="${colName(col)}${row + 1}" activePane="${col ? 'bottomRight' : 'bottomLeft'}" state="frozen"/>` : '';
+    return `${head}<worksheet xmlns="${NS}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="13.5"/>
+<cols>${sh.cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>
+${sh.merges?.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}
+${sh.list ? `<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="0" sqref="${sh.list.ref}"><formula1>"${sh.list.values.join(',')}"</formula1></dataValidation></dataValidations>` : ''}
+<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  };
+  const z = new JSZip();
+  z.file('[Content_Types].xml', `${head}<Types xmlns="${PK}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${CT}.sheet.main+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${CT}.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="${CT}.styles+xml"/></Types>`);
+  z.file('_rels/.rels', `${head}<Relationships xmlns="${PK}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+  z.file('xl/workbook.xml', `${head}<workbook xmlns="${NS}" xmlns:r="${R}"><sheets>${sheets.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr fullCalcOnLoad="1"/></workbook>`);
+  z.file('xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${PK}/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
+  z.file('xl/styles.xml', styles);
+  sheets.forEach((s, i) => z.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s)));
+  return z.generateAsync({ type: 'blob', mimeType: CT + '.sheet' });
+}
+const headRow = list => list.map(v => ({ v, s: 'head' }));
+const todayLong = () => new Date().toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+const XL_DOCS = {
+  // formato de «desglose general» de productora: una fila por escena, más locaciones y actores
+  desglose() {
+    const scenes = getScenes(); if (!scenes.length) return null;
+    const join = a => a.join(' - ');
+    const main = { name: 'DESGLOSE GENERAL', cols: [6, 24, 20, 11, 8, 15, 46, 26, 22, 34, 24, 24, 24, 20, 30], freeze: [3, 3], rows: [
+      [null, { v: `Escenas en guion: ${scenes.length}`, s: 'title' }, null, null, null, null, { v: 'DESGLOSE GENERAL', s: 'title' }],
+      [null, { v: `${P.author || 'Glanx Studio'} · ${todayLong()}`, s: 'sub' }, null, null, null, null, { v: `PROYECTO: ${P.title.toUpperCase()}`, s: 'title' }],
+      headRow(['ESC', 'LOCACIÓN', 'SET', 'DÍA/NOCHE', 'INT/EXT', 'DÍA DRAMÁTICO', 'DESCRIPCIÓN', 'PERSONAJES', 'EXTRAS', 'REQUERIMIENTOS DE ARTE', 'ANIMALES Y VEHÍCULOS EN ESCENA', 'EFECTOS VISUALES', 'EFECTOS SONOROS', 'EQUIPO ESPECIAL', 'NOTAS']),
+      ...scenes.map(s => [{ v: s.num, s: 'ctr' }, locOf(s).toUpperCase(), setOf(s), { v: dayNight(s), s: 'ctr' }, { v: s.ie, s: 'ctr' }, { v: sceneMeta(s).dday || '', s: 'ctr' }, descOf(s),
+        sceneCast(s).join('\n'), join(catList(s, 'extras')), join(catList(s, 'props', 'art', 'wardrobe', 'makeup')), join(catList(s, 'animals', 'vehicles')), join(catList(s, 'sfx', 'vfx')), join(catList(s, 'sound')), join(catList(s, 'equip')), sceneMeta(s).notes || ''])
+    ] };
+    const locs = locSummary(scenes), cast = castSummary(scenes), n = Math.max(locs.length, cast.length);
+    const second = { name: 'LOCACIONES Y ACTORES', cols: [28, 36, 36, 3, 28, 15, 12, 50], freeze: [0, 2], rows: [
+      [{ v: `PROYECTO: ${P.title.toUpperCase()}`, s: 'title' }],
+      [...headRow(['Locaciones', 'Sets', 'Observaciones']), null, ...headRow(['Personajes', 'Denominación', 'Cantidad de escenas', 'Breve perfil'])],
+      ...Array.from({ length: n }, (_, i) => {
+        const l = locs[i], c = cast[i], info = c && P.cast?.[c.name];
+        return [l ? l.name : null, l ? [...l.sets.values()].map((x, k) => `${k + 1}. ${x}`).join('\n') : null, l ? P.locNotes?.[l.name] || '' : null, null,
+          c ? c.name : null, c ? info?.role || '' : null, c ? { v: c.sc.length, s: 'ctr' } : null, c ? info?.profile || '' : null];
+      })
+    ] };
+    return { file: 'desglose-general', sheets: [main, second] };
+  },
+  // formato de presupuesto por etapas (como el del FDC), con fórmulas
+  presupuesto() {
+    const B = P.budget, cop = B.currency === 'COP', rate = num(B.usd);
+    const m = (v, s = 'money', f) => ({ v, s, f });
+    const rows = [], cols = [8, 58, 12, 11, 17, 17, 18, 19, ...(cop ? [16] : []), 17];
+    const REAL = cop ? 'J' : 'I';
+    const put = r => rows.push(r) && rows.length;
+    put([null, { v: `PRESUPUESTO — ${P.title.toUpperCase()}`, s: 'title' }]);
+    put([null, { v: `${P.author || 'Glanx Studio'} · ${todayLong()} · Moneda: ${B.currency}`, s: 'sub' }]);
+    put(cop ? [null, { v: '1 dólar (USD) =', s: 'bold' }, m(rate || '', 'input')] : null);
+    put([null, { v: 'RESUMEN', s: 'head' }, { v: 'Previsto', s: 'head' }, { v: 'Real', s: 'head' }]);
+    const sumAt = {}; STAGES.forEach(([k]) => { sumAt[k] = put(null); });
+    const rSub = put(null), rCont = put(null), rTot = put(null), rIni = put(null), rDif = put(null);
+    put(null);
+    const headAt = put(headRow(['COD.', 'Ítem', 'Unidad', 'Cantidad', 'Vr. unitario', 'Vr. total', 'Total ítem', 'Subtotales', ...(cop ? ['Total en dólares'] : []), 'Gastado real']));
+    const usd = (r, col, v, st) => cop ? [{ v: rate ? v / rate : '', s: st, f: `IF($C$3>0,${col}${r}/$C$3,"")` }] : [];
+    const first = rows.length + 1, stageAt = {};
+    STAGES.forEach(([key, label], si) => {
+      const depts = B.depts.filter(d => stageOf(d) === key);
+      const at = put(null); stageAt[key] = at;
+      const catRows = [];
+      depts.forEach((d, di) => {
+        const cr = put(null); catRows.push(cr);
+        const from = rows.length + 1;
+        d.items.forEach((it, ii) => {
+          const r = rows.length + 1, total = num(it.qty) * num(it.cost);
+          put([{ v: `${si + 1}.${di + 1}.${ii + 1}`, s: 'ctr' }, it.name, { v: it.unit, s: 'ctr' }, num(it.qty), m(num(it.cost)), m(total, 'money', `D${r}*E${r}`), { v: '' }, { v: '' }, ...(cop ? [{ v: rate ? total / rate : '', s: 'money', f: `IF($C$3>0,F${r}/$C$3,"")` }] : []), m(num(it.actual))]);
+        });
+        const to = rows.length, p = d.items.reduce((a, it) => a + num(it.qty) * num(it.cost), 0), real = d.items.reduce((a, it) => a + num(it.actual), 0);
+        const sum = col => to >= from ? `SUM(${col}${from}:${col}${to})` : '0';
+        rows[cr - 1] = [{ v: `${si + 1}.${di + 1}`, s: 'cat' }, { v: d.name.toUpperCase(), s: 'cat' }, { v: '', s: 'cat' }, { v: '', s: 'cat' }, { v: '', s: 'cat' }, { v: '', s: 'cat' }, m(p, 'catm', sum('F')), { v: '', s: 'cat' }, ...usd(cr, 'G', p, 'catm'), m(real, 'catm', sum(REAL))];
+      });
+      const p = depts.reduce((a, d) => a + d.items.reduce((x, it) => x + num(it.qty) * num(it.cost), 0), 0);
+      const real = depts.reduce((a, d) => a + d.items.reduce((x, it) => x + num(it.actual), 0), 0);
+      const add = col => catRows.length ? catRows.map(r => col + r).join('+') : '0';
+      const e = { v: '', s: 'stage' };
+      rows[at - 1] = [{ v: si + 1, s: 'stage' }, { v: label.toUpperCase(), s: 'stage' }, e, e, e, e, e, m(p, 'stagem', add('G')), ...usd(at, 'H', p, 'stagem'), m(real, 'stagem', add(REAL))];
+      rows[sumAt[key] - 1] = [null, label.toUpperCase(), m(p, 'money', `H${at}`), m(real, 'money', `${REAL}${at}`)];
+    });
+    const T = budgetTotals(), a = sumAt[STAGES[0][0]], z = sumAt[STAGES[STAGES.length - 1][0]];
+    rows[rSub - 1] = [null, { v: 'SUBTOTAL', s: 'bold' }, m(T.plan, 'boldm', `SUM(C${a}:C${z})`), m(T.act, 'boldm', `SUM(D${a}:D${z})`)];
+    rows[rCont - 1] = [null, `Imprevistos (${num(B.contingency)} %)`, m(T.cont, 'money', `C${rSub}*${num(B.contingency) / 100}`)];
+    rows[rTot - 1] = [null, { v: 'TOTAL', s: 'tot' }, m(T.total, 'totm', `C${rSub}+C${rCont}`), m(T.act, 'totm', `D${rSub}`)];
+    rows[rIni - 1] = [null, 'Presupuesto inicial', m(num(B.target) || '', 'input')];
+    rows[rDif - 1] = [null, 'Sobra (+) o falta (−) frente al inicial', m(num(B.target) ? num(B.target) - T.total : '', 'money', `IF(N(C${rIni})>0,C${rIni}-C${rTot},"")`)];
+    return { file: 'presupuesto', decimals: !cop, sheets: [{ name: 'Presupuesto', cols, rows, freeze: [0, 0], list: rows.length >= first ? { ref: `C${first}:C${rows.length}`, values: ['Días', 'Semanas', 'Meses', 'Jornada', 'Persona', 'Paquete', 'Unidad', 'Global', 'Km', 'Horas'] } : null }] };
+  },
+  planos() {
+    const scenes = getScenes(), rows = [];
+    scenes.forEach(s => meta(s.id).shots.forEach((sh, i) => rows.push([{ v: s.num, s: 'ctr' }, s.heading, { v: +shotCode(s, i), s: 'ctr' }, sh.size, sh.angle || '', sh.lens, sh.move, sh.desc, sceneParts(s, sh).map(p => p.q).join(' … '), sh.dur ? num(sh.dur) : '', { v: sh.img ? 'Sí' : '', s: 'ctr' }])));
+    if (!rows.length) return null;
+    return { file: 'lista-de-planos', sheets: [{ name: 'Lista de planos', cols: [6, 34, 7, 24, 22, 11, 20, 46, 46, 10, 8], freeze: [3, 3], rows: [
+      [{ v: `${P.title} · Lista de planos`, s: 'title' }], [{ v: `${P.author || 'Glanx Studio'} · ${todayLong()}`, s: 'sub' }],
+      headRow(['Esc.', 'Encabezado', 'Plano', 'Tipo de plano', 'Angulación', 'Lente', 'Movimiento', 'Descripción', 'Parte del guion', 'Dur. (s)', 'Ref.']), ...rows] }] };
+  },
+  dialogos() {
+    const data = dialogueData(); if (!data.length) return null;
+    return { file: 'dialogos', sheets: [
+      { name: 'Resumen', cols: [30, 15, 12, 12, 40], freeze: [0, 1], rows: [headRow(['Personaje', 'Intervenciones', 'Palabras', 'Minutos', 'Escenas']),
+        ...data.map(c => [{ v: c.name, s: 'bold' }, c.lines.length, c.words, Math.round(c.words / 150 * 100) / 100, [...c.sc].sort((a, b) => a - b).join(', ')])] },
+      { name: 'Réplicas', cols: [24, 6, 34, 50, 20, 70], freeze: [0, 1], rows: [headRow(['Personaje', 'Esc.', 'Encabezado', 'Pie (lo anterior)', 'Acotación', 'Diálogo']),
+        ...data.flatMap(c => c.lines.map(l => [c.name, { v: l.s.num, s: 'ctr' }, l.s.heading, l.cue ? `${l.cue.who}: ${l.cue.text}` : '', l.paren, l.text]))] }
+    ] };
+  }
+};
+async function exportXl(kind, asBlob) {
+  if (kind === 'rodaje') return exportShootXlsx();
+  syncNow(); flushSave();
+  const doc = XL_DOCS[kind](); if (!doc) { if (!asBlob) toast('Aún no hay nada que exportar'); return null; }
+  try {
+    const blob = await xlsxBlob(doc.sheets, doc.decimals);
+    if (asBlob) return blob;
+    download(`${slug(P.title)}-${doc.file}.xlsx`, blob, blob.type); toast('Excel descargado');
+  } catch (e) { toast(e.message || 'No se pudo crear el Excel'); }
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-xl]'); if (!b || !P) return; $('#dialog').hidden = true; exportXl(b.dataset.xl); });
+
+/* ================= Presupuesto: etapas y plantilla de productora ================= */
+const STAGES = [['des', 'Desarrollo'], ['pre', 'Preproducción'], ['pro', 'Producción'], ['pos', 'Posproducción'], ['dis', 'Promoción y distribución']];
+const stageOf = d => d.stage || (/desarrollo|guion/i.test(d.name) ? 'des' : /posproducc|postproducc|m[uú]sica/i.test(d.name) ? 'pos' : /promoc|distrib/i.test(d.name) ? 'dis' : 'pro');
+// rubros del formato de presupuesto de ficción del Fondo para el Desarrollo Cinematográfico (Colombia): etapa|categoría|rubros
+const FDC = `des|Guion|Adquisición de derechos de adaptación de obras literarias;Adquisición de derechos de guión;Reescrituras de guion;Honorarios de guionistas;Asesorías/Script doctor;Guión dibujado (Storyboard);Traducciones;Fotocopias guion /encuadernación
+des|Productores|Productor(es) ejecutivo(s);Asistente productor(es) ejecutivo(s);Productor de campo;Asistente productor de campo;Jefe de desarrollo;Gerente de producción;Productor de línea;Coordinador de producción;Asistente coordinador de producción
+des|Gestión|Elaboración piezas audiovisuales/teaser para la consecución de patrocinio;Elaboración de copias de las piezas audiovisuales, discos duros, cassettes.;Elaboración e impresión portafolio y piezas gráficas;Gastos de representación, presentaciones a inversionistas etc.;Inscripciones a talleres, festivales y mercados
+des|Logística|Transporte personas terrestre;Transporte personas aéreo;Transporte personas fluvial;Alimentación;Alojamiento;Gastos de viaje;Cafetería;Lavandería;Enfermero;Alquiler de radios;Seguridad;Seguros de equipos;Seguros de responsabilidad civil;Aseo, baños portátiles
+des|Seguros, aspectos jurídicos y financieros|Asesoría legal y gastos legales;Gastos fiduciaria;Gastos de timbre y notaría;Gastos de gravámenes financieros, transacciones y otros;Seguros de responsabilidad civil;Seguros de equipos;Pólizas de cumplimiento
+des|Gastos administrativos y de oficina|Arriendo oficina;Servicios públicos (luz, agua, gas);Telefonía e internet;Insumos de oficina;Alquiler equipo de oficina;Gastos de correo y mensajería local e internacional;Fotocopias
+des|Personal administrativo y servicios|Secretaria(s);Mensajero (s);Contador(es) y asistente contable;Aseo y cafetería
+pre|Productores|Gerente de producción;Productor de línea;Asistente(s) de producción
+pre|Producción de campo|Productor de campo;Asistente(s) de producción de campo
+pre|Dirección y cabezas de equipo|Director;Asistente de dirección;Director de fotografía;Director de arte;Sonidista;Continuista
+pre|Casting|Director de casting;Asistente de casting;Alquiler locaciones para casting
+pre|Ensayos|Pruebas maquillaje, vestuario y escenografía;Alquiler locaciones para ensayo
+pre|Pruebas cámara|Pruebas cámara
+pre|Logística|Transporte personas y carga terrestre;Transporte personas y carga aéreo;Transporte personas y carga fluvial;Alimentación;Alojamiento;Gastos de viaje
+pre|Seguros, aspectos jurídicos y financieros|Asesoría legal y gastos legales;Gastos fiduciaria;Gastos de timbre y notaría;Gastos de gravámenes financieros, transacciones y otros;Seguros de responsabilidad civil;Seguros de equipos;Pólizas de cumplimiento
+pre|Gastos administrativos y de oficina|Arriendo oficina;Servicios públicos (luz, agua, gas);Telefonía e internet;Insumos de oficina;Alquiler equipo de oficina;Gastos de correo y mensajería local e internacional;Fotocopias
+pre|Personal administrativo y servicios|Secretaria(s);Mensajero (s);Contador(es) y asistente contable;Aseo y cafetería
+pro|Personal dirección|Director(es);Asistente de dirección;Otros asistentes de dirección;Continuista (Script);Foto fija;Detrás de cámaras;Practicantes
+pro|Personal producción|Coordinador de Producción;Asistente coordinador de producción
+pro|Personal producción de campo|Productor de campo;Asistente de producción de campo;Otros asistentes de producción de campo
+pro|Elenco|Protagónicos;Secundarios;Figurantes;Extras;Dobles
+pro|Personal departamento de fotografía|Director de fotografía;Operador de cámara;Asistente de cámara I (foquista);Asistente de cámara II;Asistente de cámara III (Video assist);Técnico de imagen digital (DIT);Luminotécnico (Gaffer);Asistente de luces I;Asistente de luces II;Otros asistentes de luces;Maquinista;Electricista;Operador Steady Cam
+pro|Personal departamento de arte|Director de arte;Asistente de arte I;Otros asistentes de arte;Productor de arte;Coordinador de efectos especiales;Escenógrafo;Equipo de elaboración de escenografías;Ambientador;Asistente(s) de ambientación;Utilero;Asistente(s) de utilería;Diseñador de vestuario;Vestuarista;Asistente(s) de vestuario;Maquillador;Asistente(s) de maquillaje
+pro|Personal departamento de sonido|Sonidista;Asistiente de sonido;Microfonista
+pro|Equipo de rodaje, accesorios y materiales|Pruebas cámara;Alquiler equipos para Teaser;Alquiler Cámara y accesorios;Alquiler óptica y accesorios;Alquiler paquete de luces y grip;Alquiler otros equipos (grúas, jibs, dollies, cabezas, camera car, monturas vehículos, otros);Alquiler planta o generador;Material virgen (latas);Discos duros u otros medios de almacenamiento;Compras misceláneas de rodaje, accesorios y materiales
+pro|Materiales de arte, escenografía, utilería, maquillaje y vestuario|FX (efectos especiales en escena: disparos, explosiones, juegos pirotécnicos, vehículos, etc.);Compras y alquileres ambientación (incluye vehículos en escena);Compras y alquileres escenografía;Compras y alquileres utilería;Compras y alquileres vestuario;Compras y alquileres maquillaje;Pruebas maquillaje, vestuario y escenografía;Restauración y limpieza
+pro|Materiales de sonido|Alquiler paquete de sonido;Compras misceláneas de sonido
+pro|Locaciones|Alquiler de locaciones;Reparación y daños en locaciones
+pro|Logística|Transporte personas y carga terrestre;Transporte personas y carga aéreo nacional;Radios;Enfermería y primeros auxilios;Seguridad;Alimentación;Alojamiento equipo de rodaje y actores;Lavandería equipo de rodaje y actores;Cafetería;Aseo, baños portátiles
+pro|Seguros, aspectos jurídicos y financieros|Asesoría legal y gastos legales;Gastos fiduciaria;Gastos de timbre y notaría;Gastos de gravámenes financieros, transacciones y otros;Seguros de responsabilidad civil;Seguros de equipos;Pólizas de cumplimiento
+pro|Gastos administrativos y de oficina|Arriendo oficina;Servicios públicos (luz, agua, gas);Telefonía e internet;Insumos de oficina;Alquiler equipo de oficina;Gastos de correo y mensajería local e internacional;Fotocopias
+pro|Personal administrativo y servicios|Secretaria(s);Mensajero (s);Contador(es) y asistente contable;Aseo y cafetería
+pos|Edición|Edición o montaje;Asistente de edición I;Otros asistentes de edición;Alquiler de equipos de edición
+pos|Laboratorio|Coordinador de postproducción;Revelado negativo 16mm, 35 mm.;Telecine o transfer;Digitalización o escaner en alta resolución;Restauración y limpieza
+pos|Finalización|Conformación;Corte de negativo;Etalonaje o dosificado;Interpositivo, Internegativo;Colorización;Estereoscopía;Subtitulación (subtitulación, subtitulación DCP, spotting list, traducciones);Composición (diseño de títulos y créditos);Coordinador de efectos visuales;Efectos visuales
+pos|Delivery (incluye película y tráiler)|Data to film;Copia 0 y posteriores;Codificación DCP - DCI;Master DCP;Archivo master (HDCamSR u otros);Materiales para depósito legal;Delivery formatos varios;Master HDCamSR
+pos|Sonido (incluye película y tráiler)|Montaje/edición de sonido;Grabación y edición foley (incluye artista y sala);Doblaje;Mezcla final y codificación (mezclador);Mezcla final y codificación (sala de Mezcla);Licencia codificación;Estudio de grabación (alquiler, honorarios personal de estudio, otros)
+pos|Música|Derechos música original (composición y producción temas originales y música incidental);Estudio de grabación (alquiler, honorarios personal de estudio, otros);Honorarios músicos (intérpretes);Derechos temas musicales existentes
+pos|Trailer|Elaboración trailer
+pos|Logística|Transporte personas aéreo nacional o internacional;Gastos de envío;Alojamiento nacional o internacional;Gastos de viaje
+pos|Seguros, aspectos jurídicos y financieros|Asesoría legal y gastos legales;Gastos fiduciaria;Gastos de timbre y notaría;Gastos de gravámenes financieros, transacciones y otros;Seguros de responsabilidad civil;Seguros de equipos;Pólizas de cumplimiento
+pos|Gastos administrativos y de oficina|Arriendo oficina;Servicios públicos (luz, agua, gas);Telefonía e internet;Insumos de oficina;Alquiler equipo de oficina;Gastos de correo y mensajería local e internacional;Fotocopias
+pos|Personal administrativo y servicios|Secretaria(s);Mensajero (s);Contador(es) y asistente contable;Aseo y cafetería
+dis|Exhibición|Fijación o almacenamiento de la película en discos duros;Fijación o almacenamiento del tráiler y/o teaser en discos duros;Generación de Key Delivery Message (KDM) del largometraje;Servicio de envío digital;Servicio de publicación satelital del trailer y del largometraje;Virtual Print Fee (VPF);Clasificación película
+dis|Publicidad y pauta|Publicidad y/o pauta medios impresos (periódicos y revistas);Publicidad y/o pauta en radio;Publicidad y/o pauta en televisión;Publicidad y/o pauta en internet y medios alternativos;Diseño y montaje de página web;Diseñador de piezas promocionales;Impresión material promocional;Agencia creación campaña promoción;Elaboración copia digital del trailer y del teaser para salas
+dis|Honorarios|Diseño y/o creación de campaña de promoción;Concepto y diseño material promocional;Diseño página Web;Jefe de comunicaciones;Jefe de prensa;Jefe de redes sociales;Personal relaciones públicas;Personal prensa;Realización de trailer y/o teaser para salas
+dis|Premier|Gastos logística, bebidas y pasabocas
+dis|Festivales|Inscripciones a festivales y muestras internacionales y mercados
+dis|Logística|Transporte personas y carga terrestre;Transporte personas nacional;Alojamiento nacional;Gastos de viaje;Transporte de las copias para su exhibición en Colombia, nacionalización y servicios administrativos (SIA)
+dis|Seguros, aspectos jurídicos y financieros|Asesoría legal y gastos legales;Gastos fiduciaria;Gastos de timbre y notaría;Gastos de gravámenes financieros, transacciones y otros;Seguros de responsabilidad civil;Seguros de equipos;Pólizas de cumplimiento
+dis|Gastos administrativos y de oficina|Arriendo oficina;Servicios públicos (luz, agua, gas);Telefonía e internet;Insumos de oficina;Alquiler equipo de oficina;Gastos de correo y mensajería local e internacional;Fotocopias
+dis|Personal administrativo y servicios|Secretaria(s);Mensajero (s);Contador(es) y asistente contable;Aseo y cafetería`;
+function addBudgetTemplate() {
+  if (isRO()) return roWarn();
+  if (!confirm('¿Añadir las categorías y rubros del formato de productora (por etapas, como el del FDC)?\n\nQuedan en cero para que pongas precios. Los departamentos vacíos se quitan; los que ya tienen conceptos se conservan.')) return;
+  saveVersion(P, 'Antes de añadir la plantilla de presupuesto', true);
+  const B = P.budget; B.depts = B.depts.filter(d => d.items.length);
+  let n = 0;
+  FDC.split('\n').forEach(line => {
+    const [stage, name, items] = line.split('|');
+    let d = B.depts.find(x => x.name.toLowerCase() === name.toLowerCase() && stageOf(x) === stage);
+    if (!d) B.depts.push(d = { id: uid(), name, stage, items: [] });
+    items.split(';').forEach(it => { if (!d.items.some(x => x.name === it)) { d.items.push({ id: uid(), name: it, qty: 0, unit: '', cost: 0, actual: 0 }); n++; } });
+  });
+  save(); keepScroll(renderPresupuesto); toast(`${n} rubros añadidos en cero`);
+}
+
+/* ================= Historial de versiones (en este navegador) ================= */
+const VER_KEYS = ['title', 'author', 'contact', 'logline', 'blocks', 'scenes', 'escPos', 'days', 'shotPool', 'planMode', 'budget', 'cast', 'locNotes'];
+let _vdb = null;
+const VDB = () => _vdb ||= new Promise((res, rej) => {
+  const r = indexedDB.open('glanx-versiones', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('v', { keyPath: 'key' }).createIndex('pid', 'pid');
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function vtx(mode, fn) {
+  const db = await VDB();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('v', mode); let out; const r = fn(tx.objectStore('v'));
+    if (r) r.onsuccess = () => out = r.result;
+    tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error);
+  });
+}
+const verList = async pid => ((await vtx('readonly', st => st.index('pid').getAll(pid))) || []).sort((a, b) => b.at - a.at);
+const textLen = p => (p.blocks || []).reduce((a, b) => a + (b.x || '').length, 0);
+let verQueue = Promise.resolve();
+function saveVersion(p, label = '', auto = false) {
+  if (!p?.id || !Array.isArray(p.blocks)) return Promise.resolve(false);
+  const copy = {}; VER_KEYS.forEach(k => { if (p[k] !== undefined) copy[k] = p[k]; });
+  const data = JSON.stringify(copy), pid = p.id; // se copia ya: el guion puede cambiar mientras se guarda
+  const at = Date.now(), by = P?.cloud && CL.user ? myName() : '';
+  const scenes = p.blocks.filter(b => b.t === 'scene').length, words = p.blocks.reduce((a, b) => a + (b.x.trim() ? b.x.trim().split(/\s+/).length : 0), 0);
+  return verQueue = verQueue.then(async () => {
+    const list = await verList(pid);
+    if (auto && list[0]?.data === data) return false;
+    await vtx('readwrite', st => { st.put({ key: `${pid}|${at}|${uid()}`, pid, at, auto, label, by, scenes, words, data }); });
+    const old = [{ auto: true }, ...list].filter(v => v.auto).slice(60);
+    if (old.length) await vtx('readwrite', st => { old.forEach(v => st.delete(v.key)); });
+    return true;
+  }).catch(() => false);
+}
+const verState = {};
+// se guarda cómo estaba antes: al empezar a editar, cada 5 minutos y antes de un borrado grande
+function autoVersion(prevRaw, next) {
+  if (!prevRaw || !next) return;
+  const last = verState[next.id] || 0; let prev;
+  try { prev = JSON.parse(prevRaw); } catch { return; }
+  const big = textLen(prev) - textLen(next) > 300;
+  if (!big && Date.now() - last < 5 * 60e3) return;
+  verState[next.id] = Date.now();
+  saveVersion(prev, big ? 'Antes de un borrado grande' : '', true);
+}
+async function restoreVersion(v) {
+  if (isRO()) return roWarn();
+  syncNow(); flushSave();
+  await saveVersion(P, 'Antes de restaurar', true);
+  const d = JSON.parse(v.data);
+  VER_KEYS.forEach(k => { if (d[k] !== undefined) P[k] = d[k]; else delete P[k]; });
+  normalizeProject(P); UI.sid = null; save(); render();
+  toast('Versión restaurada. Lo que había antes quedó guardado en el historial.');
+}
+async function versionsDialog() {
+  syncNow(); flushSave(); await verQueue;
+  const d = $('#dialog'), pid = P.id; let list = await verList(pid);
+  const info = v => `${v.scenes} escenas · ${v.words} palabras${v.by ? ' · ' + esc(v.by) : ''}`;
+  const listView = () => {
+    d.innerHTML = `<div class="dialog wide ver"><h3>Historial de versiones</h3>
+      <p class="muted" style="margin:0 0 10px">Se guarda solo al empezar a editar, cada 5 minutos y antes de borrados grandes (máximo 60). Las que guardas con nombre no se borran. El historial vive en <b>este navegador</b> y no incluye el moodboard.</p>
+      <div class="row ver-new"><input class="inp" data-vname placeholder="Nombre de la versión (ej.: Borrador 2)"><button class="btn sm pri" data-vsave>Guardar versión ahora</button></div>
+      <div class="ver-list">${list.map((v, i) => `<div class="ver-row"><div><b>${fmtDate(v.at)}</b>${v.label ? ` <span class="pill">${esc(v.label)}</span>` : ''}<div class="muted">${info(v)}</div></div><button class="btn sm" data-vsee="${i}">Ver</button></div>`).join('') || '<p class="muted">Todavía no hay versiones guardadas de este guion.</p>'}</div>
+      <div class="row"><button class="btn" data-x>Cerrar</button></div></div>`;
+  };
+  const seeView = i => {
+    const v = list[i], p = JSON.parse(v.data);
+    d.innerHTML = `<div class="dialog wide ver"><h3>${fmtDate(v.at)}${v.label ? ' · ' + esc(v.label) : ''}</h3>
+      <p class="muted" style="margin:0 0 8px">${info(v)}</p>
+      <div class="ver-view excerpt script mini">${p.blocks.filter(b => b.x.trim()).map(b => `<div class="el" data-t="${b.t}">${fmtHTML(b)}</div>`).join('') || '(Vacío)'}</div>
+      <div class="row"><button class="btn" data-vback>← Volver</button><button class="btn" data-vcopy="${i}" title="Crea otro guion con esta versión, sin tocar el actual">Abrir como copia</button>${isRO() ? '' : `<button class="btn pri" data-vrestore="${i}">Restaurar esta versión</button>`}</div></div>`;
+  };
+  listView(); d.hidden = false;
+  d.onclick = async e => {
+    if (e.target === d || e.target.closest('[data-x]')) { d.hidden = true; return; }
+    const t = a => e.target.closest(`[data-${a}]`);
+    if (t('vsave')) { await saveVersion(P, $('[data-vname]', d).value.trim() || 'Guardada a mano'); list = await verList(pid); listView(); toast('Versión guardada'); }
+    else if (t('vsee')) seeView(+t('vsee').dataset.vsee);
+    else if (t('vback')) listView();
+    else if (t('vrestore')) { if (!confirm('¿Reemplazar el guion actual (y su desglose, planos, plan y presupuesto) por esta versión? El actual queda guardado en el historial.')) return; d.hidden = true; restoreVersion(list[+t('vrestore').dataset.vrestore]); }
+    else if (t('vcopy')) {
+      const v = list[+t('vcopy').dataset.vcopy], src = normalizeProject({ ...JSON.parse(v.data), id: pid });
+      const copy = await cloneProject(src, `${src.title} (versión ${new Date(v.at).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })})`);
+      writeProject(copy); d.hidden = true; location.hash = `#/p/${copy.id}/guion`;
+    }
+  };
+}
+async function dropProject(id) { // borra el guion de este navegador con sus imágenes y versiones
+  const src = loadProject(id), vers = await verList(id).catch(() => []);
+  const ids = new Set(src ? imageIds(src) : []);
+  vers.forEach(v => imageIds(JSON.parse(v.data)).forEach(x => ids.add(x)));
+  ids.forEach(x => imgDel(x).catch(() => {}));
+  if (vers.length) vtx('readwrite', st => { vers.forEach(v => st.delete(v.key)); }).catch(() => {});
+}
+
+/* ================= Carpetas de la pantalla de inicio ================= */
+const FKEY = 'glanx.folders';
+function folders() { try { return { list: [], of: {}, ...JSON.parse(localStorage.getItem(FKEY)) }; } catch { return { list: [], of: {} }; } }
+const saveFolders = f => localStorage.setItem(FKEY, JSON.stringify(f));
+const folderOf = (f, pid) => f.list.some(x => x.id === f.of[pid]) ? f.of[pid] : 'none';
+function inFolder(pid) { return !UI.folder || UI.folder === 'all' || folderOf(folders(), pid) === UI.folder; }
+function setFolder(pid, fid) { const f = folders(); if (fid && fid !== 'none' && fid !== 'all') f.of[pid] = fid; else delete f.of[pid]; saveFolders(f); }
+function folderBar() {
+  const f = folders(); if (UI.folder !== 'none' && !f.list.some(x => x.id === UI.folder)) UI.folder = 'all';
+  const chip = (id, label) => `<button class="fchip ${(UI.folder || 'all') === id ? 'on' : ''}" data-folder="${id}">${label}</button>`;
+  const cur = f.list.find(x => x.id === UI.folder);
+  return `<div class="fbar">${chip('all', 'Todos')}${f.list.map(x => chip(x.id, '📁 ' + esc(x.name))).join('')}${f.list.length ? chip('none', 'Sin carpeta') : ''}
+    <button class="fchip add" data-fnew>+ Nueva carpeta</button>
+    ${cur ? `<span class="spacer"></span><button class="btn sm" data-fren>Renombrar</button><button class="btn sm danger" data-fdel>Borrar carpeta</button>` : ''}</div>`;
+}
+function folderSelect(pid) {
+  const f = folders(); if (!f.list.length) return '';
+  const cur = folderOf(f, pid);
+  return `<select class="inp fsel" data-fmove="${pid}" title="Mover a carpeta"><option value="none">Sin carpeta</option>${f.list.map(x => `<option value="${x.id}" ${cur === x.id ? 'selected' : ''}>📁 ${esc(x.name)}</option>`).join('')}</select>`;
+}
+function askName(title, value, done) {
+  const d = $('#dialog');
+  d.innerHTML = `<div class="dialog"><h3>${title}</h3><input class="inp" data-n value="${esc(value)}" maxlength="60" placeholder="Ej.: Cortos, Clientes, 2027…"><div class="row"><button class="btn" data-x>Cancelar</button><button class="btn pri" data-ok>Guardar</button></div></div>`;
+  d.hidden = false; const i = $('[data-n]', d); i.focus(); i.select();
+  const ok = () => { const v = i.value.trim(); if (!v) return i.focus(); d.hidden = true; done(v); };
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') d.hidden = true; });
+  d.onclick = e => { if (e.target === d || e.target.closest('[data-x]')) d.hidden = true; else if (e.target.closest('[data-ok]')) ok(); };
+}
+app.addEventListener('click', e => {
+  if (P) return;
+  const t = e.target, f = folders();
+  const chip = t.closest('[data-folder]'); if (chip) { UI.folder = chip.dataset.folder; renderHome(); return; }
+  if (t.closest('[data-fnew]')) askName('Nueva carpeta', '', name => { const x = { id: 'f' + uid(), name }; f.list.push(x); saveFolders(f); renderHome(); toast('Carpeta creada: arrastra un guion encima o usa su menú «Sin carpeta»'); });
+  else if (t.closest('[data-fren]')) { const x = f.list.find(y => y.id === UI.folder); askName('Renombrar carpeta', x.name, name => { x.name = name; saveFolders(f); renderHome(); }); }
+  else if (t.closest('[data-fdel]')) {
+    if (!confirm('¿Borrar la carpeta? Los guiones no se borran: quedan sin carpeta.')) return;
+    f.list = f.list.filter(x => x.id !== UI.folder); saveFolders(f); UI.folder = 'all'; renderHome();
+  }
+});
+app.addEventListener('change', e => { const s = e.target.closest?.('[data-fmove]'); if (!P && s) { setFolder(s.dataset.fmove, s.value); renderHome(); } });
+app.addEventListener('dragstart', e => { const c = !P && e.target.closest?.('.pcard'); if (c) e.dataTransfer.setData('text/glanx-pid', c.dataset.open || c.dataset.copen); });
+app.addEventListener('dragover', e => { const c = !P && e.target.closest?.('[data-folder]'); if (c && c.dataset.folder !== 'all' && e.dataTransfer.types.includes('text/glanx-pid')) { e.preventDefault(); c.classList.add('over'); } });
+app.addEventListener('dragleave', e => e.target.closest?.('[data-folder]')?.classList.remove('over'));
+app.addEventListener('drop', e => {
+  const c = !P && e.target.closest?.('[data-folder]'), pid = c && e.dataTransfer.getData('text/glanx-pid'); if (!pid || c.dataset.folder === 'all') return;
+  e.preventDefault(); setFolder(pid, c.dataset.folder); renderHome(); toast('Guion movido');
+});
+
+/* ================= Ayuda ================= */
+const HELP = [
+  ['Empezar', '¿Cómo creo o importo un guion?', 'En la pantalla de inicio usa «+ Nuevo guion» o «Importar archivo». Se importan PDF, Word (.docx), Final Draft (.fdx), Fountain, .txt y los respaldos .json. También puedes arrastrar el archivo a la página. Para Google Docs: Archivo › Descargar › Word o PDF.'],
+  ['Empezar', '¿Dónde se guardan mis guiones?', 'Los de «Solo en este equipo» viven en este navegador: si borras los datos del navegador se pierden, así que descarga respaldos (Exportar › Respaldo completo .json). Los de «En la nube» se guardan en internet y los ven las personas con quien los compartas.'],
+  ['Empezar', '¿Cómo organizo mis guiones en carpetas?', 'En el inicio pulsa «+ Nueva carpeta». Luego arrastra la tarjeta de un guion encima de la carpeta o elige la carpeta en el menú de la tarjeta. Las carpetas son tuyas y se guardan en este navegador: tus socios no las ven.'],
+  ['Guion', '¿Cómo cambio el tipo de línea (escena, acción, personaje…)?', 'Enter pasa al siguiente elemento lógico, Tab cambia el tipo de la línea y Ctrl+0 a Ctrl+8 eligen el tipo directamente. También está el menú de tipos arriba a la izquierda del editor.'],
+  ['Guion', '¿Cómo se numeran las escenas?', 'Solas: cada encabezado de escena (por ejemplo «INT. CASA - NOCHE») es una escena nueva, en orden.'],
+  ['Guion', 'Borré algo por error, ¿cómo lo recupero?', 'Menú Exportar › Historial de versiones. Elige la fecha, pulsa «Ver» y luego «Restaurar esta versión» o «Abrir como copia». Para deshacer algo recién escrito también sirve Ctrl+Z.'],
+  ['Escaleta', '¿Para qué sirve la escaleta?', 'Es el esqueleto de la historia: una tarjeta por escena con lo que pasa. Sirve para armarla antes de escribir, revisar el orden y explicar el proyecto.'],
+  ['Escaleta', '¿Cómo creo, duplico o borro escenas?', 'Con «+ Escena» o los botones ＋, ⧉ y × de cada tarjeta. El encabezado se escribe en la misma tarjeta. Al borrar se va la escena con su texto; sale «Deshacer» y queda en el historial.'],
+  ['Escaleta', '¿Cómo reordeno escenas?', 'En la vista «Orden» arrastra la tarjeta por su número, o arrastra la escena en la lista lateral (Guion, Desglose o Planos). Se mueve la escena completa con su desglose y planos.'],
+  ['Escaleta', '¿Qué es el mural libre?', 'Un lienzo para acomodar las tarjetas como quieras, sin cambiar el guion. Cuando te guste, «Aplicar este orden al guion» lo reordena leyendo por filas, de izquierda a derecha.'],
+  ['Escaleta', '¿Cómo funcionan las imágenes y etiquetas?', 'La tarjeta muestra la imagen del primer plano o del moodboard de la escena; puedes elegir otra. Escribe una etiqueta o toca un color: las tarjetas con la misma etiqueta comparten color y puedes filtrarlas.'],
+  ['Desglose', '¿Cómo etiqueto elementos?', 'Selecciona palabras en el texto de la escena y elige la categoría, o escríbelas en la categoría y pulsa Enter. Arriba completas locación, set, día dramático y descripción. «Locaciones y actores» reúne las observaciones y perfiles.'],
+  ['Planos', '¿Cómo armo la lista de planos?', 'Elige la escena y pulsa «+ Plano»: tipo de plano, angulación, lente, movimiento, descripción, duración e imagen de referencia. Si seleccionas texto de la escena puedes asignarlo a un plano.'],
+  ['Planos', '¿Cómo quito o cambio la imagen de referencia?', 'Debajo de la miniatura están «Cambiar» y «Quitar». Al quitarla aparece «Deshacer» durante unos segundos. Haz clic en la miniatura para verla en grande.'],
+  ['Plan de rodaje', '¿Cómo reparto el rodaje en días?', 'Crea días y arrastra escenas o planos a cada uno. Puedes trabajar «Por planos» o «Por escenas». El «Excel de rodaje» trae una fila por plano con casillas para video, audio y notas.'],
+  ['Presupuesto', '¿Cómo funciona el presupuesto?', 'Está dividido por etapas (desarrollo, preproducción, producción, posproducción y distribución). Previsto = cantidad × valor unitario; en «Real» anotas lo pagado. «Plantilla de productora» añade los rubros del formato por etapas y «Excel» lo descarga con fórmulas.'],
+  ['Diálogos', '¿Cómo preparo un ensayo?', 'En la pestaña Diálogos toca un personaje: verás solo sus réplicas con el pie de cada una. «Hoja de ensayo (PDF)» la imprime y «Excel» descarga todo.'],
+  ['Moodboard', '¿Qué puedo poner en el moodboard?', 'Imágenes (arrastradas, pegadas o subidas), notas, texto y flechas, en un tablero por escena o en tableros aparte.'],
+  ['Exportar', '¿Qué puedo descargar?', 'En «Exportar todo o por secciones» eliges PDF, un .zip con los archivos, o cada Excel: desglose general, presupuesto, lista de planos, script de rodaje y diálogos. El guion también sale en Fountain y Final Draft.'],
+  ['Equipo', '¿Cómo trabajo con mis socios?', 'Entra con tu cuenta, sube el guion a la nube y pulsa «Compartir» para invitar por correo, como editor o solo lectura. En el guion edita una persona a la vez; los demás ven los cambios y pueden comentar. El moodboard sí es simultáneo.'],
+  ['Equipo', '¿Qué hago si algo falla o quiero proponer algo?', 'Usa el botón «Opinar» de arriba: llega directo al equipo de Glanx.']
+];
+function helpDialog() {
+  const d = $('#dialog'), fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const items = q => {
+    const words = fold(q).split(/\s+/).filter(Boolean);
+    const found = HELP.filter(h => words.every(w => fold(h.join(' ')).includes(w)));
+    return found.map(([sec, q2, a]) => `<details ${words.length && found.length < 4 ? 'open' : ''}><summary><span class="pill">${sec}</span> ${q2}</summary><p>${a}</p></details>`).join('') || '<p class="muted">No encontré nada con esas palabras. Pregúntanos con «Opinar».</p>';
+  };
+  d.innerHTML = `<div class="dialog wide help"><h3>Ayuda</h3><input class="inp" data-q type="search" placeholder="Busca: imagen, presupuesto, recuperar, compartir…"><div class="help-list">${items('')}</div><div class="row"><button class="btn" data-fb>Preguntar o proponer algo</button><button class="btn pri" data-x>Cerrar</button></div></div>`;
+  d.hidden = false;
+  $('[data-q]', d).addEventListener('input', e => { $('.help-list', d).innerHTML = items(e.target.value); });
+  $('[data-q]', d).focus();
+  d.onclick = e => { if (e.target === d || e.target.closest('[data-x]')) d.hidden = true; };
+}
+$('#helpBtn').addEventListener('click', helpDialog);
+
+/* ---- aviso con botón «Deshacer» ---- */
+function undoToast(msg, undo) {
+  const t = $('#undoBar') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'undoBar', className: 'undo-bar' }));
+  t.innerHTML = `<span>${esc(msg)}</span><button class="btn sm pri">Deshacer</button>`; t.hidden = false;
+  clearTimeout(undoToast.t); undoToast.t = setTimeout(() => t.hidden = true, 8000);
+  t.querySelector('button').onclick = () => { t.hidden = true; undo(); };
+}
 
 /* ---- aviso de versión nueva: compara con la que hay publicada ---- */
 async function checkVersion() {

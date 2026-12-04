@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=Inter:wght@400;500;600;700;800&family=Permanent+Marker&family=Caveat:wght@500;600;700&family=Playfair+Display:wght@600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=202612032005">
+<link rel="stylesheet" href="styles.css?v=202612032357">
 </head>
 <body>
 <header class="top">
@@ -17,10 +17,12 @@
   <input id="projTitle" class="proj-title only-project" aria-label="Título del guion" spellcheck="false">
   <nav id="tabs" class="tabs only-project">
     <a data-view="guion">Guion</a>
+    <a data-view="escaleta">Escaleta</a>
     <a data-view="desglose">Desglose</a>
     <a data-view="planos">Planos</a>
     <a data-view="rodaje">Plan de rodaje</a>
     <a data-view="presupuesto">Presupuesto</a>
+    <a data-view="dialogos">Diálogos</a>
     <a data-view="moodboard">Moodboard</a>
   </nav>
   <div class="top-actions only-project">
@@ -39,11 +41,13 @@
         <button data-act="fountain">Fountain (.fountain)</button>
         <button data-act="fdx">Final Draft (.fdx)</button>
         <hr>
+        <button data-act="versions">Historial de versiones…</button>
         <button data-act="info">Datos del guion…</button>
       </div>
     </div>
   </div>
   <button id="bellBtn" class="btn sm bell-btn" hidden title="Menciones"></button>
+  <button id="helpBtn" class="btn sm help-btn" title="Ayuda: cómo funciona la aplicación" aria-label="Ayuda">?</button>
   <button class="btn sm fb-btn" data-fb title="Envíanos tus comentarios sobre la aplicación">Opinar</button>
   <button id="userBtn" class="btn sm user-btn">Entrar</button>
 </header>
@@ -57,6 +61,6 @@
 <div id="lightbox" class="lightbox" hidden></div>
 <div id="dialog" class="dialog-back" hidden></div>
 <div id="toast" class="toast"></div>
-<script src="app.js?v=202612032005"></script>
+<script src="app.js?v=202612032357"></script>
 </body>
 </html>
