@@ -612,3 +612,11 @@ body.ro .mb-stage{cursor:grab}
 .lb-bar span{min-width:54px;text-align:center}
 @media (max-width:900px){.mb-view{min-height:60vh}.mb-zoom [data-mbv="rulers"]{display:none}}
 @media print{.mb-zoom,.mb-ruler{display:none!important}.mb-view{height:700px;flex:none}}
+
+/* ---------- Comentarios sobre la app ---------- */
+.fb-btn{flex:none}
+body:not(.in-project) .fb-btn{margin-left:auto}
+.fb-box{margin-top:28px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:20px;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r)}
+.fb-box h2{margin:0 0 4px;font-size:18px}
+.fb-box p{margin:0;color:var(--muted);font-size:13px;max-width:620px}
+@media print{.fb-btn,.fb-box{display:none!important}}

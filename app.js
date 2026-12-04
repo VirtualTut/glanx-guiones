@@ -2,7 +2,7 @@
    Todo se guarda en este navegador (localStorage + IndexedDB para imágenes).
    Sin servidor, sin dependencias. */
 'use strict';
-const APP_V = '202612031441';
+const APP_V = '202612032005';
 
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);
@@ -705,6 +705,10 @@ function renderHome() {
     <div class="note" id="dropHome"><b>Importar:</b> PDF, Word (.docx), Final Draft (.fdx), Fountain, .txt o un respaldo .json. Puedes arrastrar el archivo aquí.<br>
       ¿Está en <b>Google Docs</b>? Ábrelo y ve a <b>Archivo › Descargar › Microsoft Word (.docx)</b> o <b>PDF</b>, y luego impórtalo.</div>
     <div class="note"><b>Dónde se guarda:</b> los guiones de «En la nube» se guardan en internet y los ven tus socios. Los de «En este navegador» viven solo en este equipo. Para pasarlos a otra persona o guardar una copia, usa <b>Exportar › Respaldo completo (.json)</b> y súbelo a Drive; la otra persona lo abre con <b>Importar archivo</b>.</div>
+    <div class="fb-box">
+      <div><h2>Ayúdanos a mejorar</h2><p>Envíanos tus comentarios sobre la aplicación: qué te sirve, qué falla o qué te gustaría que tuviera.</p></div>
+      <button class="btn pri" data-fb>Enviar comentarios</button>
+    </div>
   </div>`;
 }
 app.addEventListener('click', async e => {
@@ -3773,7 +3777,7 @@ async function shareDialog() {
       <div class="mem"><span><b>${esc(CL.row.owner_email || '—')}</b></span><span class="muted">Dueño</span></div>
       ${list.map(m => `<div class="mem"><span>${esc(m.email)}</span>${owner ? `<select class="inp" data-role="${esc(m.email)}" style="width:auto"><option value="editor" ${m.role === 'editor' ? 'selected' : ''}>Puede editar</option><option value="viewer" ${m.role === 'viewer' ? 'selected' : ''}>Solo ver y comentar</option></select><button class="iconbtn" data-rmm="${esc(m.email)}" title="Quitar">×</button>` : `<span class="muted">${m.role === 'editor' ? 'Puede editar' : 'Solo ver'}</span>`}</div>`).join('')}
       ${owner ? `<label>Invitar por correo</label><div class="row" style="margin:0;flex-wrap:nowrap"><input class="inp" id="mEmail" type="email" placeholder="correo@ejemplo.com"><select class="inp" id="mRole" style="width:auto"><option value="editor">Puede editar</option><option value="viewer">Solo ver y comentar</option></select><button class="btn pri" data-addm>Invitar</button></div>
-      <p class="muted" style="font-size:12.5px;margin:8px 0 0">Tu socio entra en <b>virtualtut.github.io/glanx-guiones</b>, crea su cuenta <b>con ese mismo correo</b> y verá el guion en «En la nube».</p>` : '<p class="muted" style="font-size:12.5px">Solo el dueño puede invitar.</p>'}
+      <p class="muted" style="font-size:12.5px;margin:8px 0 0">Tu socio entra en <b>${esc((location.host + location.pathname).replace(/(\/index\.html|\/)$/, ''))}</b>, crea su cuenta <b>con ese mismo correo</b> y verá el guion en «En la nube».</p>` : '<p class="muted" style="font-size:12.5px">Solo el dueño puede invitar.</p>'}
       <div class="row"><button class="btn pri" data-x>Listo</button></div></div>`;
   };
   draw(await load()); d.hidden = false;
@@ -4034,6 +4038,41 @@ function mentionsLive() {
   }).subscribe();
 }
 $('#bellBtn').addEventListener('click', () => bellDialog());
+
+/* ================= Comentarios sobre la app (tabla feedback: se envían, no se leen desde la web) ================= */
+const FB_KINDS = [['idea', 'Una idea o sugerencia'], ['error', 'Algo falla'], ['gusta', 'Algo que me gusta'], ['otro', 'Otra cosa']];
+let fbDraft = { kind: 'idea', message: '', email: '' };
+async function feedbackDialog() {
+  await cloudInit();
+  const d = $('#dialog');
+  d.innerHTML = `<div class="dialog wide"><h3>Ayúdanos a mejorar</h3>
+    <label>¿De qué se trata?</label><select class="inp" id="fbKind">${FB_KINDS.map(([v, t]) => `<option value="${v}" ${v === fbDraft.kind ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <label>Cuéntanos</label><textarea class="inp" id="fbMsg" rows="6" maxlength="4000" placeholder="Qué estabas haciendo, qué pasó o qué te gustaría que hiciera…">${esc(fbDraft.message)}</textarea>
+    <label>Tu correo (opcional, por si quieres respuesta)</label><input class="inp" id="fbEmail" type="email" maxlength="200" autocomplete="email" value="${esc(fbDraft.email || CL.user?.email || '')}">
+    <p id="fbErr" style="color:var(--bad);min-height:1.2em;margin:8px 0 0;font-size:13px"></p>
+    <div class="row"><button class="btn" data-x>Cancelar</button><button class="btn pri" data-ok>Enviar</button></div></div>`;
+  d.hidden = false; $('#fbMsg').focus();
+  const keep = () => { fbDraft = { kind: $('#fbKind').value, message: $('#fbMsg').value, email: $('#fbEmail').value.trim() }; };
+  d.oninput = () => { if ($('#fbMsg')) keep(); };
+  d.onkeydown = null;
+  d.onclick = async e => {
+    if (e.target === d || e.target.closest('[data-x]')) { d.hidden = true; return; }
+    const ok = e.target.closest('[data-ok]'); if (!ok) return;
+    keep();
+    const message = fbDraft.message.trim();
+    if (message.length < 5) { $('#fbErr').textContent = 'Escribe un poco más antes de enviar.'; return; }
+    if (!CL.sb) { $('#fbErr').textContent = 'No hay conexión: revisa internet e inténtalo de nuevo.'; return; }
+    $('#fbErr').textContent = ''; ok.disabled = true;
+    const { error } = await CL.sb.from('feedback').insert({
+      kind: fbDraft.kind, message, email: fbDraft.email || null, name: CL.user ? myName() : null,
+      user_id: CL.user?.id || null, view: P ? UI.view : 'inicio', app_v: APP_V, agent: navigator.userAgent.slice(0, 300),
+    });
+    ok.disabled = false;
+    if (error) { $('#fbErr').textContent = 'No se pudo enviar. Tu texto sigue aquí: inténtalo en un momento.'; return; }
+    fbDraft = { kind: 'idea', message: '', email: '' }; d.hidden = true; toast('¡Gracias! Recibimos tu comentario.');
+  };
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-fb]')) feedbackDialog(); });
 
 /* ---- aviso de versión nueva: compara con la que hay publicada ---- */
 async function checkVersion() {
