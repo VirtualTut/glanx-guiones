@@ -2,7 +2,7 @@
    Todo se guarda en este navegador (localStorage + IndexedDB para imágenes).
    Sin servidor, sin dependencias. */
 'use strict';
-const APP_V = '202612032357';
+const APP_V = '202612071148';
 
 /* ================= Utilidades ================= */
 const $ = (s, r = document) => r.querySelector(s);

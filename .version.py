@@ -5,6 +5,7 @@ V = time.strftime('%Y%m%d%H%M')
 p = root + '/index.html'; s = open(p, encoding='utf-8').read()
 s = re.sub(r'href="styles\.css(\?v=\w+)?"', f'href="styles.css?v={V}"', s)
 s = re.sub(r'src="app\.js(\?v=\w+)?"', f'src="app.js?v={V}"', s)
+s = re.sub(r'src="vivo\.js(\?v=\w+)?"', f'src="vivo.js?v={V}"', s)
 open(p, 'w', encoding='utf-8', newline='\n').write(s)
 p = root + '/app.js'; s = open(p, encoding='utf-8').read()
 if 'const APP_V' not in s:
