@@ -78,7 +78,9 @@ function persist() {
 function save() {
   // moodboard en vivo: se guarda elemento por elemento, sin turno de edición
   if (P?.cloud && UI.view === 'moodboard' && mbLive()) { setSaved('Guardando…'); clearTimeout(saveTimer); saveTimer = setTimeout(persist, 450); mbQueue(); return; }
+  slQueue(); // guion en vivo: las líneas cambiadas se mandan una por una
   if (isRO()) { roWarn(); return; }
+  if (turnRO() && slLive() && UI.view === 'guion') { setSaved('Guardando…'); clearTimeout(saveTimer); saveTimer = setTimeout(persist, 450); return; }
   needPush = true; setSaved('Guardando…'); clearTimeout(saveTimer); saveTimer = setTimeout(persist, 450);
 }
 function flushSave() { if (saveTimer) { clearTimeout(saveTimer); persist(); } }
@@ -660,7 +662,7 @@ function render() {
   $('#projTitle').value = P.title;
   $$('#tabs a').forEach(a => { a.classList.toggle('on', a.dataset.view === UI.view); a.href = `#/p/${P.id}/${a.dataset.view}`; });
   setSaved(P.cloud ? (CL.editing ? 'Guardado en la nube' : '') : P.updated ? 'Guardado en este navegador' : '');
-  document.body.classList.toggle('ro', bodyRO()); $('#projTitle').readOnly = isRO();
+  document.body.classList.toggle('ro', bodyRO()); $('#projTitle').readOnly = turnRO();
   VIEWS[UI.view]();
   cloudBar(); markCommented(); if (CL.open) cmtRender(); mbPresence();
 }
@@ -850,6 +852,7 @@ function infoDialog() {
   d.onclick = e => {
     if (e.target === d || e.target.closest('[data-x]')) d.hidden = true;
     if (e.target.closest('[data-ok]')) {
+      if (turnRO()) { d.hidden = true; return toast('Para cambiar los datos del guion necesitas el turno de edición.'); }
       P.title = $('#dTitle').value.trim() || 'Guion sin título'; P.author = $('#dAuthor').value.trim();
       P.contact = $('#dContact').value.trim(); P.logline = $('#dLog').value.trim();
       d.hidden = true; save(); render();
@@ -1049,6 +1052,12 @@ function mkBlock(b) { const t = document.createElement('template'); t.innerHTML 
 function setText(el, t) { if (t) el.textContent = t; else el.innerHTML = '<br>'; }
 
 function renderGuion() {
+  // al repintar un guion en vivo no se pierde lo recién escrito ni el cursor
+  let back = null;
+  if (slOn() && $('#ed')?.dataset.pid === P.id) {
+    if (document.activeElement === $('#ed')) { const c = caretInfo(); if (c) back = { id: c.el.dataset.id, off: c.off }; }
+    if (syncTimer) syncNow();
+  }
   app.innerHTML = `<div class="layout">
     <aside class="side" id="gSide"></aside>
     <section class="editor-wrap">
@@ -1062,7 +1071,11 @@ function renderGuion() {
       <div class="paper-scroll"><div class="paper"><div id="ed" class="script" contenteditable="true" spellcheck="true" lang="es"></div></div></div>
     </section></div>`;
   const ed = $('#ed');
+  ed.dataset.pid = P.id;
   ed.innerHTML = P.blocks.map(blockHTML).join('');
+  slBind($('.editor-wrap'));
+  if (back && slEl(back.id)) setTimeout(() => { const el = slEl(back.id); if (el) { ed.focus({ preventScroll: true }); setCaret(el, Math.min(back.off, el.textContent.length)); } });
+  setTimeout(slPeersDraw);
   if (isRO()) ed.contentEditable = 'false';
   refreshSide();
   bindSide(sid => {
@@ -1275,7 +1288,7 @@ function syncNow() {
     return b;
   });
   const changed = JSON.stringify(nb) !== JSON.stringify(P.blocks);
-  if (changed) { P.blocks = nb; save(); } else setSaved('Guardado en este navegador');
+  if (changed) { P.blocks = nb; save(); } else setSaved(slOn() ? 'Guardado en la nube' : 'Guardado en este navegador');
   refreshSide();
 }
 function normalizeEditor(ed) {
@@ -3272,7 +3285,8 @@ async function mbRenderCanvas(cv, board, S = 2) {
 const SB_URL = 'https://egjzkvlcqqwqxcugsfed.supabase.co', SB_KEY = 'sb_publishable_4LS7xS-Tzm39nRtrFptIFQ_L3FahX4Q';
 LIBS.sb = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js';
 const CL = { sb: null, user: null, token: null, ready: null, pid: null, row: null, role: null, editing: false, chan: null, beat: null, pushT: null, comments: [], showRes: false, draft: null, reply: null, lastAct: 0, open: false };
-const isRO = () => !!(P && P.cloud && !CL.editing);
+const turnRO = () => !!(P && P.cloud && !CL.editing); // sin el turno
+const isRO = () => UI.view === 'guion' && slFail() ? true : turnRO() && !(UI.view === 'guion' && slLive()); // el guion en vivo no necesita turno
 const myName = () => CL.user?.user_metadata?.name || CL.user?.email?.split('@')[0] || 'Alguien';
 const LOCK_TTL = 90e3, IDLE_MAX = 10 * 60e3;
 const lockFresh = r => !!(r?.lock_user && Date.now() - new Date(r.lock_at).getTime() < LOCK_TTL);
@@ -3433,6 +3447,7 @@ async function cloudOpen(id) {
   CL.role = data.owner === CL.user.id ? 'owner' : (await CL.sb.rpc('project_role', { pid: id })).data || 'viewer';
   applyRow(data);
   await mbLiveLoad();
+  await slLoad();
   if (CL.pid !== id) return;
   cloudChannel(id);
   await loadPeople(); await loadComments();
@@ -3448,10 +3463,11 @@ function cloudChannel(id) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'mb_items', filter: `project_id=eq.${id}` }, ev => mbRemote(ev.new))
     .on('broadcast', { event: 'mv' }, ({ payload }) => mbRemoteMove(payload))
     .on('broadcast', { event: 'cur' }, ({ payload }) => mbRemoteCur(payload))
-    .on('presence', { event: 'sync' }, () => { mbCursPrune(); mbPeersDraw(); cloudBar(); });
+    .on('presence', { event: 'sync' }, () => { mbCursPrune(); mbPeersDraw(); slPeersDraw(); cloudBar(); });
+  if (slOn()) CL.chan.on('postgres_changes', { event: '*', schema: 'public', table: 'script_lines', filter: `project_id=eq.${id}` }, ev => slApply(ev.new));
   CL.chan.subscribe(st => {
     if (st !== 'SUBSCRIBED' || CL.pid !== id) return;
-    if (MBL.subOnce) mbReload(); // al reconectar se trae lo que haya cambiado mientras tanto
+    if (MBL.subOnce) { mbReload(); slReload(); } // al reconectar se trae lo que haya cambiado mientras tanto
     MBL.subOnce = true; MBL.lastTrack = ''; mbPresence();
   });
 }
@@ -3471,6 +3487,7 @@ function applyRow(row) {
   const keep = MBL.ready && P?.id === row.id ? P.canvas : null; // el moodboard vive en mb_items, no en el guion
   const p = normalizeProject(row.data); p.cloud = true; p.title = row.title || p.title; p.updated = new Date(row.updated_at).getTime();
   if (keep) { p.canvas = keep; p.boards = {}; }
+  if (slOn() && P.id === row.id) p.blocks = P.blocks; // en vivo, el texto sale de script_lines
   autoVersion(localStorage.getItem(PKEY(p.id)), p);
   P = p; writeProject(P);
 }
@@ -3486,6 +3503,7 @@ async function onRemoteRow(row) {
   if (changed && !CL.editing) {
     const sig = () => getScenes().map(s => s.id + s.heading).join('|'), before = UI.view === 'moodboard' && P ? sig() : null;
     await refetch();
+    if (UI.view === 'guion' && slOn()) { $('#projTitle').value = P.title; cloudBar(); return; }
     // en el moodboard solo se repinta si cambiaron las escenas (no por cada letra del guion)
     if (before !== null && UI.view === 'moodboard' && before === sig()) { cloudBar(); return; }
     safeRerender(); return;
@@ -3532,10 +3550,11 @@ async function cloudLeave() {
   const pid = CL.pid; if (!pid) return;
   if (CL.pushT) { clearTimeout(CL.pushT); await cloudPush(); }
   if (MBL.t) { clearTimeout(MBL.t); await mbSync(); }
+  await slPush();
   clearInterval(CL.beat); clearInterval(CL.tick);
   if (CL.editing) CL.sb.rpc('release_lock', { pid }).then(() => {}, () => {});
   if (CL.chan) CL.sb.removeChannel(CL.chan);
-  mbLiveReset();
+  mbLiveReset(); slReset();
   Object.assign(CL, { pid: null, row: null, editing: false, chan: null, comments: [], draft: null, reply: null });
   $('#cloudBar').hidden = true; cmtClose();
 }
@@ -3570,6 +3589,10 @@ function cloudBar() {
     const who = mbPeers().filter(p => p.view === 'moodboard').map(p => `<span class="pchip" style="--c:${p.color}">${esc(p.name)}</span>`).join('');
     h = CL.role === 'viewer' ? `<span class="dot"></span><span>Solo lectura: ves el moodboard en vivo y puedes comentar.</span>${who}`
       : `<span class="dot ed"></span><span>Moodboard en vivo: todos lo editan a la vez.</span>${who ? `<span class="muted">Aquí:</span>${who}` : ''}`;
+  } else if (UI.view === 'guion' && slOn()) {
+    const who = slPeers().map(p => `<span class="pchip" style="--c:${p.color}">${esc(p.name)}</span>`).join('');
+    h = (CL.role === 'viewer' ? `<span class="dot"></span><span>Solo lectura: ves el guion en vivo y puedes comentar.</span>`
+      : `<span class="dot ed"></span><span>Guion en vivo: todos escriben a la vez, cada quien en su línea.</span>`) + (who ? `<span class="muted">Aquí:</span>${who}` : '');
   } else if (CL.editing) h = `<span class="dot ed"></span><span>Estás editando. Tus socios lo ven en modo lectura.</span><button class="btn sm" data-release>Dejar de editar</button>`;
   else if (CL.role === 'viewer') h = `<span class="dot"></span><span>Solo lectura: puedes ver y comentar.</span>`;
   else if (other) h = `<span class="dot ro"></span><span><b>${esc(r.lock_name || 'Alguien')}</b> está editando. Estás en modo lectura: ves sus cambios en vivo y puedes comentar.</span>`;
@@ -3752,7 +3775,7 @@ function mbPeers() {
 function mbPresence() {
   if (!CL.chan || !MBL.subOnce || !CL.user || !MBL.ready) return;
   const on = UI.view === 'moodboard';
-  const st = { name: myName(), color: colorOf(CL.user.id), view: UI.view, sid: on ? MB.sid : null, sel: on ? MB.sel : null };
+  const st = { name: myName(), color: colorOf(CL.user.id), view: UI.view, sid: on ? MB.sid : null, sel: on ? MB.sel : null, ...slPresence() };
   const j = JSON.stringify(st); if (j === MBL.lastTrack) return;
   MBL.lastTrack = j; Promise.resolve(CL.chan.track(st)).catch(() => { MBL.lastTrack = ''; });
 }
@@ -4210,7 +4233,7 @@ const escMode = () => UI.escMode || (UI.escMode = localStorage.getItem('glanx.es
 function putUnits(blocks, msg) { // cambia el guion dejando «Deshacer»
   const was = P.blocks, pid = P.id;
   P.blocks = blocks; save(); rerender();
-  if (msg) undoToast(msg, () => { if (P?.id !== pid || isRO()) return; syncNow(); P.blocks = was; save(); rerender(); });
+  if (msg) undoToast(msg, () => { if (P?.id !== pid || isRO()) return; syncNow(); P.blocks = slOn() ? slUndoBlocks(was, blocks) : was; save(); rerender(); });
 }
 function placeNear(id, nearId) { // en el mural, la tarjeta nueva queda junto a la de origen
   const p = P.escPos?.[nearId]; if (p) P.escPos[id] = { x: p.x + 40, y: p.y + 40 };
@@ -4750,7 +4773,7 @@ function autoVersion(prevRaw, next) {
   saveVersion(prev, big ? 'Antes de un borrado grande' : '', true);
 }
 async function restoreVersion(v) {
-  if (isRO()) return roWarn();
+  if (turnRO()) return roWarn();
   syncNow(); flushSave();
   await saveVersion(P, 'Antes de restaurar', true);
   const d = JSON.parse(v.data);
@@ -4774,7 +4797,7 @@ async function versionsDialog() {
     d.innerHTML = `<div class="dialog wide ver"><h3>${fmtDate(v.at)}${v.label ? ' · ' + esc(v.label) : ''}</h3>
       <p class="muted" style="margin:0 0 8px">${info(v)}</p>
       <div class="ver-view excerpt script mini">${p.blocks.filter(b => b.x.trim()).map(b => `<div class="el" data-t="${b.t}">${fmtHTML(b)}</div>`).join('') || '(Vacío)'}</div>
-      <div class="row"><button class="btn" data-vback>← Volver</button><button class="btn" data-vcopy="${i}" title="Crea otro guion con esta versión, sin tocar el actual">Abrir como copia</button>${isRO() ? '' : `<button class="btn pri" data-vrestore="${i}">Restaurar esta versión</button>`}</div></div>`;
+      <div class="row"><button class="btn" data-vback>← Volver</button><button class="btn" data-vcopy="${i}" title="Crea otro guion con esta versión, sin tocar el actual">Abrir como copia</button>${turnRO() ? '' : `<button class="btn pri" data-vrestore="${i}">Restaurar esta versión</button>`}</div></div>`;
   };
   listView(); d.hidden = false;
   d.onclick = async e => {

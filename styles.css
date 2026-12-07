@@ -733,3 +733,7 @@ body.ro #app :is([data-escadd],[data-escdup],[data-escdel],[data-pic],[data-unpi
 .undo-bar{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:91;display:flex;gap:14px;align-items:center;background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:9px 10px 9px 16px;box-shadow:0 8px 30px rgba(0,0,0,.5);white-space:nowrap}
 @media (max-width:900px){.ficha{grid-template-columns:1fr 1fr}.help-btn{margin-left:auto}}
 @media print{.help-btn,.undo-bar,.soon,.fbar{display:none!important}.pr-stage{font-size:12pt;border-bottom:1pt solid #333;margin:14pt 0 6pt}.dlg-t{border-color:#999;font-size:10.5pt}.dlg-cue{color:#666}.dlg h4{color:#000}.dlg-l{break-inside:avoid}}
+
+/* guion en vivo: línea reservada por otra persona */
+.script .el.peer{background:color-mix(in srgb,var(--c) 14%,transparent);box-shadow:-3px 0 0 var(--c)}
+.script .el.peer::after{content:attr(data-peer)!important;position:absolute;right:0;top:-1.1em;left:auto!important;font:700 10px/1 var(--ui);letter-spacing:.04em;text-transform:none;color:#fff;background:var(--c);padding:2px 6px;border-radius:4px;pointer-events:none}

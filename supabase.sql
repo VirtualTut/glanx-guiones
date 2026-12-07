@@ -184,3 +184,29 @@ revoke all on public.feedback from anon, authenticated;
 grant insert (kind, message, email, name, user_id, view, app_v, agent) on public.feedback to anon, authenticated;
 drop policy if exists fb_ins on public.feedback;
 create policy fb_ins on public.feedback for insert to anon, authenticated with check (user_id is null or user_id = auth.uid());
+
+-- ===== v4: guion en vivo, línea por línea =====
+-- Solo crea una tabla nueva: no cambia ni borra nada de lo que ya existe.
+create table if not exists public.script_lines (
+  project_id text not null references public.projects on delete cascade,
+  id text not null,
+  data jsonb not null default '{}',
+  pos text not null,
+  deleted boolean not null default false,
+  client text,
+  updated_by uuid default auth.uid(),
+  updated_at timestamptz not null default now(),
+  primary key (project_id, id)
+);
+alter table public.script_lines enable row level security;
+drop policy if exists sl_sel on public.script_lines;
+drop policy if exists sl_ins on public.script_lines;
+drop policy if exists sl_upd on public.script_lines;
+create policy sl_sel on public.script_lines for select using (public.project_role(project_id) is not null);
+create policy sl_ins on public.script_lines for insert with check (public.project_role(project_id) in ('owner', 'editor'));
+create policy sl_upd on public.script_lines for update
+  using (public.project_role(project_id) in ('owner', 'editor'))
+  with check (public.project_role(project_id) in ('owner', 'editor'));
+do $$ begin
+  begin alter publication supabase_realtime add table public.script_lines; exception when others then null; end;
+end $$;
